@@ -55,10 +55,10 @@ await mkdir(join(root, 'target'), { recursive: true });
 
 let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
-// For each game: how a person starts it, and what its log says when they have.
+// For each game: the keys a person starts it with, and what its log begins with when they have.
 const GAMES = [
-  ['lanterndelve2', '1', 'begin Ember Warden', 'begin '],
-  ['lanternmarch2', 'Enter', 'begin', 'battle '],
+  ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
+  ['lanternmarch2', ['Enter'], 'begin', 'battle '],
   ['horde', null, null, null],
 ];
 for (const [game, key, started, bot] of GAMES) {
@@ -67,8 +67,8 @@ for (const [game, key, started, bot] of GAMES) {
   const drawn = await js('JSON.stringify(window.drawn)');
   check(await js('window.drawn.boxes + window.drawn.rects > 50'), `${game}: a real picture (${drawn})`);
   if (key) {
-    await press(key);
-    check(await until(`window.logs.includes(${JSON.stringify(started)})`, 3000), `${game}: a key press starts it (${started})`);
+    for (const k of key) { await press(k); await sleep(200); }
+    check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(started)}))`, 3000), `${game}: a key press starts it (${started})`);
     await send('Page.reload'); // fresh page: now let the built-in player take over after three idle seconds
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
     await sleep(4000);

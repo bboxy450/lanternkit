@@ -5,7 +5,7 @@
 //! Lanternkit plays wasm cartridges (bboxy450-wasm) on macOS and iOS.
 //!
 //!   lanternkit run <cart.wasm | cartridge crate>     a window; edit and save to swap the code in
-//!   lanternkit shot <cart.wasm | crate> <out.png> [frames] [WxH]   render headless, for tests
+//!   lanternkit shot <cart.wasm | crate> <out.png> [frames] [WxH]   render headless, for tests; LANTERN_PRESS="frame:key,..." presses keys, LANTERN_AT="x,y" holds the pointer still
 //!
 //! Given a crate folder, it builds it for wasm32 and rebuilds it whenever a source file changes,
 //! off the frame loop; the new code takes over the running world when the world's layout allows.
@@ -258,7 +258,17 @@ fn shot(src: &Path, out: &Path, frames: usize, w: u32, h: u32) -> Result<(), Str
     if let Some((e, _, true)) = &play.note { return Err(e.clone()); }
     let mut gpu = Renderer::headless()?;
     let mut input = Input { w: w as f32, h: h as f32, ..Default::default() };
-    for i in 0..frames { input.t = i as f64 / 60.; play.frame(1. / 60., &input); }
+    // LANTERN_PRESS="1700:i,1760:13": hold a key (a character, or a code) for one frame, to shoot a window
+    let press: Vec<(usize, u32)> = std::env::var("LANTERN_PRESS").unwrap_or_default().split(',').filter_map(|p| {
+        let (f, k) = p.split_once(':')?;
+        Some((f.parse().ok()?, k.parse().unwrap_or_else(|_| k.chars().next().map_or(0, |c| c as u32))))
+    }).collect();
+    if let Some((x, y)) = std::env::var("LANTERN_AT").ok().and_then(|a| { let (x, y) = a.split_once(',')?; Some((x.parse().ok()?, y.parse().ok()?)) }) { input.x = x; input.y = y; }
+    for i in 0..frames {
+        input.t = i as f64 / 60.;
+        input.keys = press.iter().filter(|p| p.0 == i).map(|p| p.1).collect();
+        play.frame(1. / 60., &input);
+    }
     if let Some((e, _, true)) = &play.note { return Err(e.clone()); }
     let rgba = gpu.snapshot(w, h, &play.draws, 1.)?;
     let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
