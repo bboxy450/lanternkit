@@ -22,5 +22,6 @@ it runs.
 | `make test` | build three variants of horde and check a running world survives a rule change, and restarts on a shape change |
 | `make ios` | build, install and launch on the `lanternkit-iphone` simulator; screenshot to `target/ios.png` |
 
-The engine is `src/main.rs` (window, input, building, swapping, rewind), `src/gpu.rs` (one
-render pass: instanced boxes with light and fog, then rectangles) and `src/font.rs`.
+The engine is `src/main.rs`: window, input, building, swapping, rewind. Drawing is
+`bboxy450_wasm::render` (one pass: instanced boxes with light and fog, then rectangles and
+text), the same renderer that shows a wasm artifact inside a bboxy document.

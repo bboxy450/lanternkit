@@ -10,13 +10,11 @@ from" or "Inspired by" Lanternkit, with its canonical URL.
 
 What this project took from elsewhere:
 
-- `src/gpu.rs`: the wgpu 30 setup follows bboxy450-term's bbt-render
-  (https://github.com/bboxy450/bboxy450-singularity).
 - `ios/scene.m`: adapted from bboxy450-term-mobile `apps/ios/main.m`
   (https://github.com/bboxy450/bboxy450-term-mobile), its scene delegate for winit.
-- `src/font.rs`: the classic public-domain 5x7 terminal font.
 - `games/horde`: inspired by Lanterndelve (https://github.com/bboxy450/lanterndelve).
-- Cartridges run on bboxy450-wasm (https://github.com/bboxy450/bboxy450-singularity,
-  `crates/bboxy450-wasm`), on wasmtime (Apache-2.0 WITH LLVM-exception).
+- Cartridges run and draw on bboxy450-wasm (https://github.com/bboxy450/bboxy450-singularity,
+  `crates/bboxy450-wasm`, feature `render`; its renderer started here as `src/gpu.rs`), on
+  wasmtime (Apache-2.0 WITH LLVM-exception) and wgpu.
 
 **Slop respectfully. Keep the credit attached.**
