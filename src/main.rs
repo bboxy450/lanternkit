@@ -9,9 +9,9 @@
 //!
 //! Given a crate folder, it builds it for wasm32 and rebuilds it whenever a source file changes,
 //! off the frame loop; the new code takes over the running world when the world's layout allows.
-//! Hold Backspace to rewind time.
+//! Hold Backspace to rewind time. A game pad plays too (macOS): see `Input::pad` for what it does.
 
-use bboxy450_wasm::{key, Cart, Draw, Input, Limits, Rewind, Swap};
+use bboxy450_wasm::{key, Cart, Draw, Input, Limits, Pad, Rewind, Swap};
 use bboxy450_wasm::render::{text_width, Renderer};
 use std::{
     path::{Path, PathBuf},
@@ -172,7 +172,36 @@ use winit::{
 };
 
 struct Live { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gpu: Renderer }
-struct App { play: Play, live: Option<Live>, input: Input, last: Instant, start: Instant }
+struct App { play: Play, live: Option<Live>, input: Input, last: Instant, start: Instant, pads: Pads, pad_was: Pad, pad_pointer: bool }
+
+/// The game pads (gilrs): the first one connected, read into the W3C standard layout `Input::pad` folds in.
+#[cfg(target_os = "macos")]
+struct Pads(Option<gilrs::Gilrs>);
+#[cfg(target_os = "macos")]
+impl Pads {
+    fn new() -> Pads { Pads(gilrs::Gilrs::new().ok()) }
+    fn read(&mut self) -> Pad {
+        use gilrs::{Axis::*, Button::*};
+        let Some(g) = &mut self.0 else { return Pad::default() };
+        while g.next_event().is_some() {}
+        let Some((_, p)) = g.gamepads().find(|(_, p)| p.is_connected()) else { return Pad::default() };
+        let order = [South, East, West, North, LeftTrigger, RightTrigger, LeftTrigger2, RightTrigger2, Select, Start, LeftThumb, RightThumb, DPadUp, DPadDown, DPadLeft, DPadRight, Mode];
+        let buttons = order.iter().enumerate().fold(0, |b, (n, &k)| b | (p.is_pressed(k) as u32) << n);
+        Pad { buttons, axes: [p.value(LeftStickX), -p.value(LeftStickY), p.value(RightStickX), -p.value(RightStickY)] } // gilrs has y up
+    }
+}
+#[cfg(not(target_os = "macos"))]
+struct Pads;
+#[cfg(not(target_os = "macos"))]
+impl Pads { fn new() -> Pads { Pads } fn read(&mut self) -> Pad { Pad::default() } }
+
+/// Where the pad's pointer is, while it is the pad that moves it: a small cross.
+fn mark(draws: &mut Vec<Draw>, x: f32, y: f32) {
+    for (o, rgb) in [(1., 0x0a0806), (0., 0xfff4d6)] {
+        draws.push(Draw::Rect { x: x - 9. - o, y: y - 2. - o, w: 18. + 2. * o, h: 4. + 2. * o, rgb, alpha: 0.9 });
+        draws.push(Draw::Rect { x: x - 2. - o, y: y - 9. - o, w: 4. + 2. * o, h: 18. + 2. * o, rgb, alpha: 0.9 });
+    }
+}
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -199,7 +228,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(s) => { live.config.width = s.width.max(1); live.config.height = s.height.max(1); live.surface.configure(&live.gpu.device, &live.config); }
-            WindowEvent::CursorMoved { position, .. } => { self.input.x = position.x as f32 / scale; self.input.y = position.y as f32 / scale; }
+            WindowEvent::CursorMoved { position, .. } => { self.pad_pointer = false; self.input.x = position.x as f32 / scale; self.input.y = position.y as f32 / scale; }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => { let down = state == ElementState::Pressed; if down && !self.input.down { self.input.tap = true; } self.input.down = down; }
             WindowEvent::Touch(Touch { phase, location, .. }) => {
                 self.input.x = location.x as f32 / scale; self.input.y = location.y as f32 / scale;
@@ -232,7 +261,12 @@ impl ApplicationHandler for App {
                 self.input.t = self.start.elapsed().as_secs_f64();
                 let dt = self.last.elapsed().as_secs_f32().min(0.1);
                 self.last = Instant::now();
-                self.play.frame(dt, &self.input);
+                let pad = self.pads.read();
+                let mut now = self.input.clone();
+                if now.pad(pad, self.pad_was, dt) { self.pad_pointer = true; }
+                (self.pad_was, self.input.x, self.input.y) = (pad, now.x, now.y);
+                self.play.frame(dt, &now);
+                if self.pad_pointer { mark(&mut self.play.draws, now.x, now.y); }
                 self.input.tap = false;
                 let frame = match live.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -303,7 +337,7 @@ fn main() {
             let src = if cmd == Some("run") { args.get(2).map(PathBuf::from).unwrap_or_else(default_cart) } else { default_cart() };
             let el = EventLoop::new().expect("event loop");
             let now = Instant::now();
-            let mut app = App { play: Play::new(Source::from(&src)), live: None, input: Input::default(), last: now, start: now };
+            let mut app = App { play: Play::new(Source::from(&src)), live: None, input: Input::default(), last: now, start: now, pads: Pads::new(), pad_was: Pad::default(), pad_pointer: false };
             el.run_app(&mut app).expect("run");
         }
     }

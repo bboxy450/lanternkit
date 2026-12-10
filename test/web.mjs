@@ -76,6 +76,19 @@ for (const [game, key, started, bot] of GAMES) {
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(root, 'target', `web-${game}.png`), Buffer.from(shot.result.data, 'base64'));
 }
+// A game pad, scripted: the page's navigator.getGamepads hands back a pad we hold. Start opens the hero
+// choice; the pointer is put on a card, the right stick nudges it, A takes the card.
+await send('Page.navigate', { url: `${base}?game=lanterndelve2` });
+check(await until('window.drawn && window.drawn.n > 30'), 'pad: lanterndelve2 runs');
+await js(`window.pad = { connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] }; navigator.getGamepads = () => [window.pad]; true`);
+const hold = async (n, ms = 150) => { await js(`window.pad.buttons[${n}].pressed = true`); await sleep(ms); await js(`window.pad.buttons[${n}].pressed = false`); await sleep(150); };
+await hold(9);
+const card = await js(`(() => { const r = document.getElementById('screen').getBoundingClientRect(), cw = Math.min(232, Math.floor((r.width - 134) / 4)); return [r.left + r.width / 2 - 7 - cw / 2, r.top + r.height / 2]; })()`);
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: card[0], y: card[1] });
+await js('window.pad.axes = [0, 0, 0.3, 0.3]'); await sleep(100); await js('window.pad.axes = [0, 0, 0, 0]');
+writeFileSync(join(root, 'target', 'web-pad.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+await hold(0);
+check(await until(`window.logs.some((l) => l.startsWith('begin tide '))`, 3000), 'pad: Start, the stick and A take the second hero (begin tide)');
 check(thrown.length === 0, `no exceptions${thrown.length ? ': ' + thrown.join(' | ') : ''}`);
 ws.close(); chrome.kill(); server?.close(); await sleep(200);
 try { rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }

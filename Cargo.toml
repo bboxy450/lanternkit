@@ -12,6 +12,9 @@ pollster = "0.4"
 wgpu = { version = "=30.0.1", default-features = false, features = ["metal", "wgsl", "std"] }
 winit = "0.30.13"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gilrs = "0.11"
+
 [workspace]
 members = ["."]
 exclude = ["games"]

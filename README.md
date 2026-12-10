@@ -19,6 +19,10 @@ it while it runs.
   source file. The new code takes over the running world when the world's shape is unchanged,
   so you tune a rule and the horde keeps coming. Change the shape and it starts over.
 - **Hold Backspace to rewind**: the engine keeps the last 30 seconds of worlds.
+- **Game pads** play every cartridge, in the browser and on the Mac (gilrs): the host folds the pad in
+  as keys and pointer (bboxy450-wasm's `Input::pad`), so a cart needs no pad code. The left stick and the
+  cross are the arrows, the right stick moves a pointer (a small cross shows it) and A clicks; every
+  button is also key `512 + n` (W3C standard layout) for a cart to bind. Not on iOS yet.
 - **iPhone**: `make ios` installs on a simulator. On iOS the cartridge runs as Pulley bytecode,
   because iOS apps may not make memory executable; on the Mac it is compiled to machine code.
   The phone reads the cartridge from the Mac's disk, so `make cart` swaps it on the phone too.
@@ -29,7 +33,7 @@ it while it runs.
 | `make shot` | render 10 s of `CART` headless to `target/shot.png`. `LANTERN_PRESS="1700:i,1760:13"` presses keys at frames, `LANTERN_AT="x,y"` holds the pointer, `LANTERN_BOOT="..."` is a message on the cart's `boot` port (Lanterndelve 2: `seed hero [land] [level] [bot] [bare]`) |
 | `make test` | build three variants of horde and check a running world survives a rule change, and restarts on a shape change |
 | `make web` | build every game and bboxy450-wasm's web host into `docs/`, which GitHub Pages serves |
-| `make web-test` | the arcade in headless Chrome: every game runs, draws, takes keys and plays itself |
+| `make web-test` | the arcade in headless Chrome: every game runs, draws, takes keys and plays itself; a scripted game pad starts Lanterndelve 2 |
 | `make ios` | build, install and launch on the `lanternkit-iphone` simulator; screenshot to `target/ios.png` |
 
 The engine is `src/main.rs`: window, input, building, swapping, rewind. Drawing is
