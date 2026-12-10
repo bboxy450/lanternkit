@@ -269,6 +269,8 @@ fn shot(src: &Path, out: &Path, frames: usize, w: u32, h: u32) -> Result<(), Str
     for i in 0..frames {
         input.t = i as f64 / 60.;
         input.keys = press.iter().filter(|p| p.0 == i).map(|p| p.1).collect();
+        // a picture of the cart, not of the host: its passing notes (the title, new code) fade by wall clock, so drop them
+        if !matches!(play.note, Some((_, _, true))) { play.note = None; }
         play.frame(1. / 60., &input);
     }
     if let Some((e, _, true)) = &play.note { return Err(e.clone()); }
