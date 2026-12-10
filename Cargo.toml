@@ -1,0 +1,19 @@
+[package]
+name = "lanternkit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bboxy450-wasm = { path = "../../bboxy450-term-wasm/crates/bboxy450-wasm" }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+png = "0.18"
+pollster = "0.4"
+wgpu = { version = "=30.0.1", default-features = false, features = ["metal", "wgsl", "std"] }
+winit = "0.30.13"
+
+[workspace]
+members = ["."]
+exclude = ["games"]
+
+[build-dependencies]
+cc = "1.13.0"

@@ -1,0 +1,18 @@
+[package]
+name = "horde"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bboxy450-wasm = { path = "../../../../bboxy450-term-wasm/crates/bboxy450-wasm", default-features = false }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+strip = true
+
+[workspace]
