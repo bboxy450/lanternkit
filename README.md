@@ -26,15 +26,15 @@ it while it runs.
 | Command | What it does |
 |---|---|
 | `make run` | play `CART` (default `games/horde`; `CART=../lanterndelve2` for a game beside this folder) in a window |
-| `make shot` | render 10 s of `CART` headless to `target/shot.png` |
+| `make shot` | render 10 s of `CART` headless to `target/shot.png`. `LANTERN_PRESS="1700:i,1760:13"` presses keys at frames, `LANTERN_AT="x,y"` holds the pointer, `LANTERN_BOOT="..."` is a message on the cart's `boot` port (Lanterndelve 2: `seed hero [land] [level] [bot] [bare]`) |
 | `make test` | build three variants of horde and check a running world survives a rule change, and restarts on a shape change |
 | `make web` | build every game and bboxy450-wasm's web host into `docs/`, which GitHub Pages serves |
 | `make web-test` | the arcade in headless Chrome: every game runs, draws, takes keys and plays itself |
 | `make ios` | build, install and launch on the `lanternkit-iphone` simulator; screenshot to `target/ios.png` |
 
 The engine is `src/main.rs`: window, input, building, swapping, rewind. Drawing is
-`bboxy450_wasm::render` (one pass: instanced boxes with light and fog, then rectangles and
-text), the same renderer that shows a wasm artifact inside a bboxy document.
+`bboxy450_wasm::render` (instanced boxes with light and fog, or under a cart's `Look` the 3D pixel-art
+finish with shadows; then rectangles and text), the same renderer that shows a wasm artifact inside a bboxy document.
 
 Two hosts run the same cartridge. Natively, wasmtime runs it (Cranelift on the Mac, the Pulley
 interpreter on iOS) and wgpu draws it: that is the engine under test. In the browser, the browser's

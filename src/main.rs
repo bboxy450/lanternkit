@@ -98,7 +98,9 @@ impl Play {
             if how == Swap::Fresh { self.rewind = Rewind::new(60 * 30); }
             self.say(if how == Swap::Kept { "new code: the world goes on" } else { "new code: the world changed shape, so it starts over" }, false);
         } else {
-            let mut cart = Cart::new(wasm, &[], Limits::default()).map_err(|e| e.to_string())?;
+            // LANTERN_BOOT="3 ember vale": a message on the cart's `boot` port, to start a set game (for pictures)
+            let mut cart = Cart::new(wasm, &["boot"], Limits::default()).map_err(|e| e.to_string())?;
+            if let (Ok(m), Some(p)) = (std::env::var("LANTERN_BOOT"), cart.port("boot")) { p.inbox.push_back(m.into_bytes()); }
             cart.init().map_err(|e| e.to_string())?;
             self.cart = Some(cart);
             if let Some(t) = meta.title { self.say(&t, false); }
