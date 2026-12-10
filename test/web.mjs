@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// Lanternkit — https://github.com/bboxy450/lanternkit (Origin and credit policy: ATTRIBUTION.md)
+// The tool shape is adapted from Lanternmarch's tools/shot.mjs (https://github.com/bboxy450/lanternmarch).
+//
+// The web arcade in headless Chrome, with nobody at the keys: serve docs/ (or test a deployed URL), and for
+// every game check that the browser runs the cartridge through bboxy450-wasm's web host, draws real frames,
+// takes real key presses, and lets the built-in player play. Exit 0 only if all of it held and the page threw
+// nothing.
+//   node test/web.mjs [url]       screenshots go to target/web-<game>.png
+
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+import { writeFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+
+const root = join(import.meta.dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+let base = process.argv[2], server = null;
+if (!base) {
+  server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    try { const body = await readFile(join(root, 'docs', path === '/' ? 'index.html' : path)); res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'text/html' }); res.end(body); }
+    catch { res.writeHead(404); res.end('not found'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/`;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const port = 9400 + Math.floor(Math.random() * 400);
+const profile = join(tmpdir(), 'lanternkit-chrome-' + port);
+const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+  '--headless=new', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--force-device-scale-factor=1',
+  '--window-size=1280,800', '--remote-debugging-port=' + port, '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+let ws = null;
+for (let i = 0; i < 80 && !ws; i++) {
+  await sleep(150);
+  try { const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); if (page) ws = new WebSocket(page.webSocketDebuggerUrl); } catch { /* starting */ }
+}
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0, thrown = [];
+const pending = new Map();
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  else if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; thrown.push((d.exception?.description || d.text).slice(0, 600)); }
+});
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const js = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result?.value;
+const until = async (expression, ms = 15000) => { for (let t = 0; t < ms; t += 100) { if (await js(expression)) return true; await sleep(100); } return false; };
+const press = async (key) => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key.length === 1 ? key : undefined }); await sleep(80); await send('Input.dispatchKeyEvent', { type: 'keyUp', key }); };
+await send('Runtime.enable'); await send('Page.enable');
+await mkdir(join(root, 'target'), { recursive: true });
+
+let failures = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
+// For each game: how a person starts it, and what its log says when they have.
+const GAMES = [
+  ['lanterndelve2', '1', 'begin Ember Warden', 'begin '],
+  ['lanternmarch2', 'Enter', 'begin', 'battle '],
+  ['horde', null, null, null],
+];
+for (const [game, key, started, bot] of GAMES) {
+  await send('Page.navigate', { url: `${base}?game=${game}` });
+  check(await until('window.drawn && window.drawn.n > 30'), `${game}: the web host runs it and draws frames`);
+  const drawn = await js('JSON.stringify(window.drawn)');
+  check(await js('window.drawn.boxes + window.drawn.rects > 50'), `${game}: a real picture (${drawn})`);
+  if (key) {
+    await press(key);
+    check(await until(`window.logs.includes(${JSON.stringify(started)})`, 3000), `${game}: a key press starts it (${started})`);
+    await send('Page.reload'); // fresh page: now let the built-in player take over after three idle seconds
+    check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
+    await sleep(4000);
+  } else await sleep(3000);
+  const shot = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(root, 'target', `web-${game}.png`), Buffer.from(shot.result.data, 'base64'));
+}
+check(thrown.length === 0, `no exceptions${thrown.length ? ': ' + thrown.join(' | ') : ''}`);
+ws.close(); chrome.kill(); server?.close(); await sleep(200);
+try { rmSync(profile, { recursive: true, force: true }); } catch { /* best effort */ }
+console.log(failures ? `${failures} failed` : 'all passed');
+process.exit(failures ? 1 : 0);

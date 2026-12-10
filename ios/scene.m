@@ -1,4 +1,4 @@
-// Lanternkit — https://github.com/bboxy450/lanternkit (local until published)
+// Lanternkit — https://github.com/bboxy450/lanternkit
 // Origin and credit policy: ATTRIBUTION.md.
 // Adapted from bboxy450-term-mobile apps/ios/main.m (https://github.com/bboxy450/bboxy450-term-mobile):
 // its scene delegate, which hands winit's window to the scene iOS creates.

@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-bboxy450-wasm = { path = "../../../../bboxy450-term-wasm/crates/bboxy450-wasm", default-features = false }
+bboxy450-wasm = { git = "https://github.com/bboxy450/bboxy450-wasm", default-features = false }
 
 [profile.release]
 opt-level = "s"

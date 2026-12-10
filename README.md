@@ -1,9 +1,17 @@
 # Lanternkit
 
-A game is a wasm file. Lanternkit plays it on a Mac or an iPhone, and lets you change it while
-it runs.
+A game is a wasm file. Lanternkit plays it on a Mac, an iPhone or a web page, and lets you change
+it while it runs.
 
-- **Cartridges** are wasm modules on [bboxy450-wasm](https://github.com/bboxy450/bboxy450-singularity/tree/main/crates/bboxy450-wasm):
+**[Play in the browser](https://bboxy450.github.io/lanternkit/)**: one page, every game.
+
+| Game | What it is |
+|---|---|
+| [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2) | the autobattler action RPG: you move, the hero fights by itself |
+| [Lanternmarch 2](https://github.com/bboxy450/lanternmarch2) | the adventure map with card battles |
+| `games/horde` | the first cartridge: a ring blade against a horde |
+
+- **Cartridges** are wasm modules on [bboxy450-wasm](https://github.com/bboxy450/bboxy450-wasm):
   they draw boxes in a lit world plus rectangles and text, read the pointer and keys, and keep
   their whole world in one block of bytes the engine holds. Any language that builds wasm will
   do; `games/horde` is Rust.
@@ -17,11 +25,19 @@ it runs.
 
 | Command | What it does |
 |---|---|
-| `make run` | play `CART` (default `games/horde`) in a window |
+| `make run` | play `CART` (default `games/horde`; `CART=../lanterndelve2` for a game beside this folder) in a window |
 | `make shot` | render 10 s of `CART` headless to `target/shot.png` |
 | `make test` | build three variants of horde and check a running world survives a rule change, and restarts on a shape change |
+| `make web` | build every game and bboxy450-wasm's web host into `docs/`, which GitHub Pages serves |
+| `make web-test` | the arcade in headless Chrome: every game runs, draws, takes keys and plays itself |
 | `make ios` | build, install and launch on the `lanternkit-iphone` simulator; screenshot to `target/ios.png` |
 
 The engine is `src/main.rs`: window, input, building, swapping, rewind. Drawing is
 `bboxy450_wasm::render` (one pass: instanced boxes with light and fog, then rectangles and
 text), the same renderer that shows a wasm artifact inside a bboxy document.
+
+Two hosts run the same cartridge. Natively, wasmtime runs it (Cranelift on the Mac, the Pulley
+interpreter on iOS) and wgpu draws it: that is the engine under test. In the browser, the browser's
+own WebAssembly runs it and `docs/bboxy.js` (copied from bboxy450-wasm's `web/`) provides the same
+imports and draws the same picture in WebGL2. Each game's own tests drive the native host; `make
+web-test` drives the web one.

@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Lanternkit — https://github.com/bboxy450/lanternkit. Origin and credit policy: ATTRIBUTION.md in that repository. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Lanternkit</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #08070c; color: #e9e2d0; font: 15px/1.4 ui-monospace, Menlo, monospace; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; gap: 10px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0 12px 0 0; color: #ffe08a; font-weight: 600; }
+  button { background: #1a1612; color: #e9e2d0; border: 1px solid #3a3020; border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
+  button[aria-pressed=true] { background: #3a3020; border-color: #ffe08a; color: #ffe08a; }
+  .hint { color: #9a927e; margin-left: auto; font-size: 13px; }
+  main { flex: 1; position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+  #err { position: absolute; inset: auto 0 0 0; padding: 10px 14px; background: #3a0f0c; color: #ffb3a8; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lanternkit</h1>
+  <nav id="games"></nav>
+  <span class="hint">Every game here is one wasm file run by the bboxy450-wasm web host. Hold Backspace to rewind.</span>
+</header>
+<main><canvas id="screen" tabindex="0"></canvas><div id="err"></div></main>
+<script type="module">
+import { play } from './bboxy.js';
+const GAMES = [
+  ['lanterndelve2', 'Lanterndelve 2'],
+  ['lanternmarch2', 'Lanternmarch 2'],
+  ['horde', 'Horde'],
+];
+const canvas = document.getElementById('screen');
+const nav = document.getElementById('games');
+const err = document.getElementById('err');
+let game = null;
+async function start(key) {
+  game?.stop();
+  err.style.display = 'none';
+  for (const b of nav.children) b.setAttribute('aria-pressed', b.dataset.key === key);
+  history.replaceState(null, '', `?game=${key}`);
+  try {
+    window.logs = []; window.drawn = { n: 0 };
+    game = await play(canvas, `carts/${key}.wasm`, {
+      log: (line) => { console.log(line); window.logs.push(line); },
+      onframe: (f) => { window.drawn = { boxes: f.boxes.length / 10, rects: f.rects.length / 8, n: window.drawn.n + 1 }; },
+      onerror: (e) => { err.textContent = `the cartridge stopped: ${e}`; err.style.display = 'block'; } });
+    window.game = game;
+    document.title = `${game.meta.title || key} - Lanternkit`;
+    canvas.focus();
+  } catch (e) { err.textContent = String(e); err.style.display = 'block'; }
+}
+for (const [key, name] of GAMES) {
+  const b = document.createElement('button');
+  b.textContent = name; b.dataset.key = key;
+  b.onclick = () => start(key);
+  nav.append(b);
+}
+const want = new URLSearchParams(location.search).get('game');
+start(GAMES.some(([k]) => k === want) ? want : GAMES[0][0]);
+</script>
+</body>
+</html>

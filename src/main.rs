@@ -1,4 +1,4 @@
-// Lanternkit — https://github.com/bboxy450/lanternkit (local until published)
+// Lanternkit — https://github.com/bboxy450/lanternkit
 // Origin and credit policy: ATTRIBUTION.md. Reusing this? Keep this notice and credit it as
 // "Copied from", "Adapted from" or "Inspired by" Lanternkit.
 

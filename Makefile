@@ -9,6 +9,8 @@ help:
 	@echo "make cart      build CART to wasm"
 	@echo "make shot      render CART headless after 10 s to target/shot.png"
 	@echo "make test      the real-cartridge swap test, and a headless shot"
+	@echo "make web       build every game and the web host into docs/ (the arcade GitHub Pages serves)"
+	@echo "make web-test  the arcade in headless Chrome: every game draws, takes keys, and plays itself"
 	@echo "make ios       build for the iOS simulator, install on '$(SIM)', play CART, screenshot to target/ios.png"
 
 cart:
@@ -22,6 +24,18 @@ shot: cart
 
 test: shot
 	cargo test --release --test swap
+
+# The arcade: one page, every game, run by the browser through bboxy450-wasm's web host.
+GAMES = ../lanterndelve2 ../lanternmarch2 games/horde
+WASM_HOST ?= ../../bboxy450-wasm/web/bboxy.js
+web:
+	@for g in $(GAMES); do cargo build --release --target wasm32-unknown-unknown --manifest-path $$g/Cargo.toml || exit 1; \
+	  n=$$(basename $$g); cp $$g/target/wasm32-unknown-unknown/release/$$n.wasm docs/carts/$$n.wasm; done
+	cp $(WASM_HOST) docs/bboxy.js
+	@ls -la docs/carts
+
+web-test: web
+	node test/web.mjs
 
 # The app reads the cartridge from this Mac's disk (the simulator shares it), so editing CART
 # while it runs swaps the code on the phone too.

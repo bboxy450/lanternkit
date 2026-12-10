@@ -2,9 +2,11 @@
 name = "lanternkit"
 version = "0.1.0"
 edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/bboxy450/lanternkit"
 
 [dependencies]
-bboxy450-wasm = { path = "../../bboxy450-term-wasm2/crates/bboxy450-wasm", features = ["render"] }
+bboxy450-wasm = { git = "https://github.com/bboxy450/bboxy450-wasm", features = ["render"] }
 png = "0.18"
 pollster = "0.4"
 wgpu = { version = "=30.0.1", default-features = false, features = ["metal", "wgsl", "std"] }

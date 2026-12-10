@@ -1,4 +1,4 @@
-// Lanternkit — https://github.com/bboxy450/lanternkit (local until published)
+// Lanternkit — https://github.com/bboxy450/lanternkit
 // Origin and credit policy: ATTRIBUTION.md. Reusing this? Keep this notice and credit it as
 // "Copied from", "Adapted from" or "Inspired by" Lanternkit.
 
@@ -14,9 +14,7 @@ fn build(name: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let toml = std::fs::read_to_string(root.join("games/horde/Cargo.toml")).unwrap()
-        .replace("../../../../bboxy450-term-wasm", &root.join("../../bboxy450-term-wasm").canonicalize().unwrap().to_string_lossy());
-    std::fs::write(dir.join("Cargo.toml"), toml).unwrap();
+    std::fs::copy(root.join("games/horde/Cargo.toml"), dir.join("Cargo.toml")).unwrap();
     std::fs::write(dir.join("src/lib.rs"), edit(std::fs::read_to_string(root.join("games/horde/src/lib.rs")).unwrap())).unwrap();
     let ok = std::process::Command::new("cargo")
         .args(["build", "--release", "--target", "wasm32-unknown-unknown", "--target-dir"])
