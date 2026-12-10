@@ -11,11 +11,8 @@
 //! off the frame loop; the new code takes over the running world when the world's layout allows.
 //! Hold Backspace to rewind time.
 
-mod font;
-mod gpu;
-
 use bboxy450_wasm::{key, Cart, Draw, Input, Limits, Rewind, Swap};
-use gpu::{BoxI, Cam, Gpu, RectI, Scene};
+use bboxy450_wasm::render::{text_width, Renderer};
 use std::{
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -79,12 +76,13 @@ struct Play {
     checked: Instant,
     building: Option<mpsc::Receiver<Result<Vec<u8>, String>>>,
     note: Option<(String, Instant, bool)>, // text, since, is an error
-    scene: Scene,
+    /// What the last frame drew, the engine's own notes on top.
+    draws: Vec<Draw>,
 }
 
 impl Play {
     fn new(source: Source) -> Play {
-        let mut p = Play { stamp: source.stamp(), source, cart: None, rewind: Rewind::new(60 * 30), checked: Instant::now(), building: None, note: None, scene: Scene::new() };
+        let mut p = Play { stamp: source.stamp(), source, cart: None, rewind: Rewind::new(60 * 30), checked: Instant::now(), building: None, note: None, draws: vec![] };
         match p.source.bytes().and_then(|b| p.load(&b)) {
             Ok(()) => {}
             Err(e) => p.say(&e, true),
@@ -131,8 +129,8 @@ impl Play {
         }
     }
 
-    /// One frame of play, turned into what the GPU draws. `scale` is pixels per point.
-    fn frame(&mut self, dt: f32, input: &Input, scale: f32) {
+    /// One frame of play: what to draw, in points.
+    fn frame(&mut self, dt: f32, input: &Input) {
         self.watch();
         let rewinding = input.keys.contains(&key::BACKSPACE);
         let mut draws: Vec<Draw> = vec![];
@@ -149,34 +147,18 @@ impl Play {
             for l in cart.take_log() { println!("{l}"); }
             if let Some(e) = failed { self.say(&e, true); }
         }
-        let s = &mut self.scene;
-        s.boxes.clear();
-        s.rects.clear();
-        for d in draws {
-            match d {
-                Draw::Box { pos, size, rgb, glow } => { let c = lin(rgb); s.boxes.push(BoxI { pos, size, color: [c[0], c[1], c[2], glow] }); }
-                Draw::Rect { x, y, w, h, rgb, alpha } => { let c = lin(rgb); s.rects.push(RectI { rect: [x * scale, y * scale, w * scale, h * scale], color: [c[0], c[1], c[2], alpha] }); }
-                Draw::Text { x, y, text, size, rgb, alpha } => { let c = lin(rgb); font::layout(&text, x * scale, y * scale, size * scale, |x, y, w, h| s.rects.push(RectI { rect: [x, y, w, h], color: [c[0], c[1], c[2], alpha] })); }
-                Draw::Camera { target, yaw, pitch, dist, fov } => s.cam = Cam { target, yaw, pitch, dist, fov },
-                Draw::Sky { rgb } => s.sky = lin(rgb),
-            }
-        }
         // What the engine has to say, along the bottom: errors stay, the rest fade after 3 seconds.
         let line = if rewinding { Some(("<< rewinding".to_string(), false)) } else { self.note.as_ref().filter(|(_, t, err)| *err || t.elapsed().as_secs_f32() < 3.).map(|(n, _, e)| (n.clone(), *e)) };
         if let Some((text, err)) = line {
-            let px = 2. * scale;
-            let lines = text.lines().count().max(1) as f32;
-            let h = (lines * 9. + 4.) * px;
-            let top = input.h * scale - h;
-            s.rects.push(RectI { rect: [0., top, (font::width(&text, px) + 8. * px).min(input.w * scale), h], color: if err { [0.2, 0., 0., 0.85] } else { [0., 0., 0., 0.6] } });
-            let c = if err { [1., 0.45, 0.4, 1.] } else { [0.95, 0.85, 0.6, 1.] };
-            font::layout(&text, 4. * px, top + 2. * px, px, |x, y, w, h| s.rects.push(RectI { rect: [x, y, w, h], color: c }));
+            let px = 2.;
+            let h = (text.lines().count().max(1) as f32 * 9. + 4.) * px;
+            let top = input.h - h;
+            draws.push(Draw::Rect { x: 0., y: top, w: (text_width(&text, px) + 8. * px).min(input.w), h, rgb: if err { 0x7a0000 } else { 0 }, alpha: if err { 0.85 } else { 0.6 } });
+            draws.push(Draw::Text { x: 4. * px, y: top + 2. * px, text, size: px, rgb: if err { 0xffb3a8 } else { 0xf9edca }, alpha: 1. });
         }
+        self.draws = draws;
     }
 }
-
-/// 0xRRGGBB sRGB to linear light.
-fn lin(rgb: u32) -> [f32; 3] { let c = |s: u32| ((s & 255) as f32 / 255.).powf(2.2); [c(rgb >> 16), c(rgb >> 8), c(rgb)] }
 
 // --- the window -------------------------------------------------------------------------------------------
 use winit::{
@@ -187,7 +169,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-struct Live { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gpu: Gpu }
+struct Live { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, gpu: Renderer }
 struct App { play: Play, live: Option<Live>, input: Input, last: Instant, start: Instant }
 
 impl ApplicationHandler for App {
@@ -206,7 +188,7 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
         let config = wgpu::SurfaceConfiguration { usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width: size.width.max(1), height: size.height.max(1), present_mode: wgpu::PresentMode::AutoVsync, desired_maximum_frame_latency: 2, alpha_mode: caps.alpha_modes[0], view_formats: vec![], color_space: wgpu::SurfaceColorSpace::Srgb };
         surface.configure(&device, &config);
-        self.live = Some(Live { window, surface, config, gpu: Gpu::new(device, queue, format) });
+        self.live = Some(Live { window, surface, config, gpu: Renderer::new(device, queue, format) });
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -248,7 +230,7 @@ impl ApplicationHandler for App {
                 self.input.t = self.start.elapsed().as_secs_f64();
                 let dt = self.last.elapsed().as_secs_f32().min(0.1);
                 self.last = Instant::now();
-                self.play.frame(dt, &self.input, scale);
+                self.play.frame(dt, &self.input);
                 self.input.tap = false;
                 let frame = match live.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -256,7 +238,7 @@ impl ApplicationHandler for App {
                     _ => return,
                 };
                 let view = frame.texture.create_view(&Default::default());
-                live.gpu.render(&view, live.config.width, live.config.height, &self.play.scene);
+                live.gpu.draw(&view, live.config.width, live.config.height, &self.play.draws, scale);
                 live.gpu.queue.present(frame);
             }
             _ => {}
@@ -274,17 +256,18 @@ fn default_cart() -> PathBuf {
 fn shot(src: &Path, out: &Path, frames: usize, w: u32, h: u32) -> Result<(), String> {
     let mut play = Play::new(Source::from(src));
     if let Some((e, _, true)) = &play.note { return Err(e.clone()); }
-    let mut gpu = gpu::headless()?;
+    let mut gpu = Renderer::headless()?;
     let mut input = Input { w: w as f32, h: h as f32, ..Default::default() };
-    for i in 0..frames { input.t = i as f64 / 60.; play.frame(1. / 60., &input, 1.); }
+    for i in 0..frames { input.t = i as f64 / 60.; play.frame(1. / 60., &input); }
     if let Some((e, _, true)) = &play.note { return Err(e.clone()); }
-    let rgba = gpu::snapshot(&mut gpu, w, h, &play.scene)?;
+    let rgba = gpu.snapshot(w, h, &play.draws, 1.)?;
     let file = std::fs::File::create(out).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().and_then(|mut wr| wr.write_image_data(&rgba)).map_err(|e| e.to_string())?;
-    println!("{} boxes, {} rects, after {frames} frames -> {}", play.scene.boxes.len(), play.scene.rects.len(), out.display());
+    let boxes = play.draws.iter().filter(|d| matches!(d, Draw::Box { .. })).count();
+    println!("{boxes} boxes, {} draws, after {frames} frames -> {}", play.draws.len(), out.display());
     Ok(())
 }
 
