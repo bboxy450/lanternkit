@@ -58,7 +58,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 // For each game: the keys a person starts it with, and what its log begins with when they have.
 const GAMES = [
   ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
-  ['lanternmarch2', ['Enter'], 'begin', 'battle '],
+  ['lanternmarch2', ['Enter', '1'], 'begin', 'battle '],
   ['horde', null, null, null],
 ];
 for (const [game, key, started, bot] of GAMES) {
