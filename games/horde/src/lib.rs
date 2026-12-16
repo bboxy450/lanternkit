@@ -1,185 +1,807 @@
-// Lanternkit — https://github.com/bboxy450/lanternkit
-// Origin and credit policy: ATTRIBUTION.md. Reusing this? Keep this notice and credit it as
-// "Copied from", "Adapted from" or "Inspired by" Lanternkit.
-// Inspired by Lanterndelve (https://github.com/bboxy450/lanterndelve): a lantern-bearer whose
-// blade cuts in a ring, against a horde that keeps coming.
+// Lanternkit Horde — https://github.com/bboxy450/lanternkit
+// Keep this origin and credit reuse: https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
+// Inspired by Lanterndelve (https://github.com/bboxy450/lanterndelve) and Lanterndelve 2 (https://github.com/bboxy450/lanterndelve2).
 
-//! Horde: the first Lanternkit cartridge. Move with W A S D, the arrows, or by holding the pointer
-//! where you want to go. Your blade cuts everything around you by itself. Last as long as you can.
-//!
-//! Everything that must survive lives in WORLD: change a rule below, save, and the running game
-//! takes the new code without losing a foe. Change WORLD's shape and it starts over.
+#[cfg(not(test))]
+use bboxy450_wasm::{RawInput, guest::*};
+use std::f32::consts::TAU;
+#[cfg(not(test))]
+mod art;
+#[cfg(not(test))]
+mod view;
 
-use bboxy450_wasm::guest::*;
-
-// --- rules: change these while it runs ---------------------------------------------------------------------
 const FOE_SPEED: f32 = 2.2;
-const HERO_SPEED: f32 = 5.0;
-const REACH: f32 = 2.4; // how far the blade cuts, all around
-const SWING: f32 = 0.55; // seconds between cuts
-const BLOW: f32 = 6.0;
-const FOE_LIFE: f32 = 10.0;
-const BITE: f32 = 9.0; // life a foe takes every second it touches you
-const HERO_LIFE: f32 = 100.0;
+const SPEED: f32 = 5.8;
+const LIMIT: f32 = 9.7;
+const RED: u32 = 0xff385d;
+const GOLD: u32 = 0xffc553;
+const ICE: u32 = 0x63eaff;
+const MINT: u32 = 0x61ffad;
+const VIOLET: u32 = 0xb586ff;
+const FIRE: u32 = 0xff7029;
+#[cfg(not(test))]
+const WHITE: u32 = 0xfff3d7;
+const SKILLS: [(&str, u32, &str); 9] = [
+    ("Volley", GOLD, "Fan of seeking arrows"),
+    ("Reaper", FIRE, "Sweep and repel nearby foes"),
+    ("Arc", VIOLET, "Lightning jumps between foes"),
+    ("Winter", ICE, "Freeze a circle of attackers"),
+    ("Comet", 0xff4735, "Call down a delayed blast"),
+    ("Orbit", 0x6af7dd, "Spinning blades cut on contact"),
+    ("Briar", MINT, "Burst of emerald needles"),
+    ("Siphon", 0xff659d, "Drain life from the nearest foe"),
+    ("Sun", 0xffed89, "Piercing beam through the pack"),
+];
+const GATES: [V; 4] = [V(-8., -7.), V(8., -7.), V(-8., 7.), V(8., 7.)];
 
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct Foe { x: f32, z: f32, life: f32, hit: f32, alive: u32, kind: u32 }
-
+struct V(f32, f32);
+impl std::ops::Add for V {
+    type Output = Self;
+    fn add(self, b: V) -> Self {
+        V(self.0 + b.0, self.1 + b.1)
+    }
+}
+impl std::ops::Sub for V {
+    type Output = Self;
+    fn sub(self, b: V) -> Self {
+        V(self.0 - b.0, self.1 - b.1)
+    }
+}
+impl std::ops::Mul<f32> for V {
+    type Output = Self;
+    fn mul(self, f: f32) -> Self {
+        V(self.0 * f, self.1 * f)
+    }
+}
+impl V {
+    fn dot(self, b: V) -> f32 {
+        self.0 * b.0 + self.1 * b.1
+    }
+    fn len(self) -> f32 {
+        self.0.hypot(self.1)
+    }
+    fn unit(self) -> V {
+        self * (1. / self.len().max(0.001))
+    }
+    fn angle(self) -> f32 {
+        self.0.atan2(self.1)
+    }
+    fn dir(a: f32) -> V {
+        V(a.sin(), a.cos())
+    }
+    #[cfg(not(test))]
+    fn at(self, y: f32) -> [f32; 3] {
+        [self.0, y, self.1]
+    }
+    fn bound(self) -> V {
+        V(self.0.clamp(-LIMIT, LIMIT), self.1.clamp(-LIMIT, LIMIT))
+    }
+}
+#[derive(Default, Clone, Copy)]
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct World { seed: u32, t: f32, x: f32, z: f32, life: f32, kills: u32, spawn: f32, swing: f32, flash: f32, fallen: u32, foes: [Foe; 256] }
+struct Foe {
+    p: V,
+    hp: f32,
+    max: f32,
+    hit: f32,
+    cold: f32,
+    attack: f32,
+    kind: usize,
+}
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+struct Shot {
+    p: V,
+    v: V,
+    ttl: f32,
+    dmg: f32,
+    kind: usize,
+}
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+struct Fx {
+    p: V,
+    q: V,
+    age: f32,
+    kind: u32,
+    color: u32,
+    n: f32,
+}
+const BURST: u32 = 1;
+const LINE: u32 = 2;
+const RING: u32 = 3;
 
+const CUT: u32 = 5;
+const CHAIN: u32 = 6;
+#[repr(C)]
+struct World {
+    seed: u32,
+    t: f32,
+    hero: V,
+    life: f32,
+    kills: u32,
+    wave: u32,
+    spawn: f32,
+    next_wave: f32,
+    left: u32,
+    level: u32,
+    xp: u32,
+    rank: [u8; 9],
+    cool: [f32; 9],
+    choice: [usize; 3],
+    offer: f32,
+    held: u32,
+    auto: bool,
+    dead: bool,
+    face: f32,
+    dash: f32,
+    immune: f32,
+    charge: f32,
+    shake: f32,
+    combo: u32,
+    streak: f32,
+    foes: [Foe; 160],
+    shots: [Shot; 192],
+    effects: [Fx; 160],
+    cursor: usize,
+}
+#[cfg(not(test))]
 static mut WORLD: World = unsafe { core::mem::zeroed() };
+#[cfg(not(test))]
 bboxy450_wasm::state!(WORLD);
-
+#[cfg(not(test))]
+const INFO:&[u8]=br#"{"title":"Horde","w":960,"h":600,"job":"Survive the four gates","watch":"Move or let the hero fight. Choose skills with 1-3.","dismiss":"Close the arcade tab"}"#;
+#[cfg(not(test))]
 #[unsafe(link_section = "bboxy")]
 #[used]
-static META: [u8; 39] = *br#"{"title": "Horde", "w": 960, "h": 600} "#;
+static META: [u8; INFO.len()] = *INFO.first_chunk::<{ INFO.len() }>().unwrap();
 
-fn world() -> &'static mut World { unsafe { &mut *core::ptr::addr_of_mut!(WORLD) } }
-
-fn rand(w: &mut World) -> f32 {
-    w.seed ^= w.seed << 13;
-    w.seed ^= w.seed >> 17;
-    w.seed ^= w.seed << 5;
-    (w.seed & 0xffffff) as f32 / 16777216.
+#[cfg(not(test))]
+fn world() -> &'static mut World {
+    unsafe { &mut *core::ptr::addr_of_mut!(WORLD) }
 }
-
+fn fresh() -> World {
+    let mut w: World = unsafe { core::mem::zeroed() };
+    w.seed = 0x9e3779b9;
+    w.life = 100.;
+    w.auto = true;
+    w.level = 1;
+    w.rank = [1, 1, 1, 0, 0, 0, 0, 0, 0];
+    w.charge = 50.;
+    w
+}
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn init() {
-    let w = world();
-    *w = unsafe { core::mem::zeroed() };
-    w.seed = 0x9e3779b9;
-    w.life = HERO_LIFE;
+    *world() = fresh();
 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn frame(dt: f32) {
-    let w = world();
-    let i = input();
-    if w.fallen != 0 {
-        if i.tap != 0 || key(key::SPACE) { init(); }
-    } else {
-        step(w, dt, &i);
+#[cfg(not(test))]
+fn note(s: &str) {
+    log(s)
+}
+#[cfg(test)]
+fn note(_: &str) {}
+impl World {
+    fn roll(&mut self, n: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as usize % n
     }
-    draw(w, &i);
-}
-
-fn step(w: &mut World, dt: f32, i: &bboxy450_wasm::RawInput) {
-    w.t += dt;
-    // Move: keys, or toward the pointer while it is held (the hero stands at the middle of the screen).
-    let (mut dx, mut dz) = (0f32, 0f32);
-    if key(b'a' as u32) || key(key::LEFT) { dx -= 1.; }
-    if key(b'd' as u32) || key(key::RIGHT) { dx += 1.; }
-    if key(b'w' as u32) || key(key::UP) { dz -= 1.; }
-    if key(b's' as u32) || key(key::DOWN) { dz += 1.; }
-    if i.down != 0 && dx == 0. && dz == 0. { dx = i.x - i.w / 2.; dz = (i.y - i.h / 2.) * 1.5; }
-    let len = (dx * dx + dz * dz).sqrt();
-    if len > 8. || (len > 0. && i.down == 0) { w.x += dx / len * HERO_SPEED * dt; w.z += dz / len * HERO_SPEED * dt; }
-
-    // The horde comes faster the longer you last.
-    w.spawn -= dt;
-    if w.spawn <= 0. {
-        w.spawn = (1.4 - w.t * 0.01).max(0.25);
-        let n = 2 + (w.t / 20.) as usize;
-        for _ in 0..n {
-            let a = rand(w) * core::f32::consts::TAU;
-            let r = 13. + rand(w) * 3.;
-            let kind = (rand(w) * 3.) as u32;
-            let (x, z) = (w.x + a.cos() * r, w.z + a.sin() * r);
-            if let Some(f) = w.foes.iter_mut().find(|f| f.alive == 0) {
-                *f = Foe { x, z, life: FOE_LIFE * (1. + kind as f32 * 0.6) * (1. + w.t / 90.), hit: 0., alive: 1, kind };
+    fn fx(&mut self, kind: u32, p: V, q: V, color: u32, n: f32) {
+        self.effects[self.cursor] = Fx {
+            kind,
+            p,
+            q,
+            age: 0.,
+            color,
+            n,
+        };
+        self.cursor = (self.cursor + 1) % self.effects.len();
+    }
+    fn wave(&mut self) {
+        self.wave += 1;
+        self.left = 24 + 6 * self.wave.min(18);
+        self.spawn = 0.;
+        self.next_wave = 0.;
+        if self.life < 100. {
+            self.life = (self.life + 6.).min(100.);
+        }
+        note(&format!("wave {}", self.wave));
+    }
+    fn spawn(&mut self) {
+        // Four simultaneous entrances. A boss is part of the same wave budget.
+        for gate in GATES {
+            if self.left == 0 {
+                break;
+            }
+            let Some(i) = self.foes.iter().position(|f| f.hp <= 0.) else {
+                break;
+            };
+            let r = self.roll(10);
+            let boss = self.wave % 3 == 0 && self.left == 24 + 6 * self.wave.min(18);
+            let kind = if boss {
+                4
+            } else if r < 2 {
+                1
+            } else if r == 2 {
+                2
+            } else if r == 3 && self.wave > 1 {
+                3
+            } else {
+                0
+            };
+            let p = gate + V::dir(self.roll(628) as f32 * 0.01) * 0.76;
+            let hp = [12., 8., 16., 42., 300.][kind]
+                * (1. + (self.wave - 1) as f32 * 0.22 + 0.065 * (self.wave as f32 - 1.).powi(2));
+            self.foes[i] = Foe {
+                p,
+                hp,
+                max: hp,
+                kind,
+                attack: 1. + self.roll(15) as f32 * 0.05,
+                ..Default::default()
+            };
+            self.left -= 1;
+        }
+        self.spawn = (0.40 - self.wave as f32 * 0.014).max(0.23);
+    }
+    fn nearest(&self, p: V, skip: &[usize]) -> Option<usize> {
+        self.foes
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| f.hp > 0. && !skip.contains(i))
+            .min_by(|(_, a), (_, b)| (a.p - p).len().total_cmp(&(b.p - p).len()))
+            .map(|(i, _)| i)
+    }
+    fn hit(&mut self, i: usize, dmg: f32, color: u32) {
+        let f = &mut self.foes[i];
+        if f.hp <= 0. {
+            return;
+        }
+        f.hp -= dmg;
+        f.hit = 0.09;
+        let (p, boss, dead) = (f.p, f.kind == 4, f.hp <= 0.);
+        self.fx(BURST, p, p, color, if dead { -dmg } else { dmg });
+        if dead {
+            self.kills += 1;
+            self.xp += if boss { 10 } else { 1 };
+            self.combo += 1;
+            self.streak = 1.55;
+            self.charge = (self.charge + 4.).min(100.);
+            if self.kills == 1 {
+                note("first blood");
+            }
+            if boss {
+                self.shake = 0.42;
+                self.fx(RING, p, p, GOLD, 5.);
+                note("boss slain");
             }
         }
     }
-
-    // Foes close in, and bite.
-    let (hx, hz) = (w.x, w.z);
-    for f in w.foes.iter_mut().filter(|f| f.alive != 0) {
-        let (dx, dz) = (hx - f.x, hz - f.z);
-        let d = (dx * dx + dz * dz).sqrt().max(0.01);
-        let speed = FOE_SPEED * if f.kind == 1 { 1.5 } else { 1. };
-        if d > 0.7 { f.x += dx / d * speed * dt; f.z += dz / d * speed * dt; } else { w.life -= BITE * dt; }
-        f.hit = (f.hit - dt).max(0.);
-    }
-    // Foes do not stand inside each other.
-    for a in 0..w.foes.len() {
-        if w.foes[a].alive == 0 { continue; }
-        for b in a + 1..w.foes.len() {
-            if w.foes[b].alive == 0 { continue; }
-            let (dx, dz) = (w.foes[b].x - w.foes[a].x, w.foes[b].z - w.foes[a].z);
-            let d2 = dx * dx + dz * dz;
-            if d2 < 0.36 && d2 > 0.0001 { let d = d2.sqrt(); let push = (0.6 - d) / d * 0.5; w.foes[a].x -= dx * push; w.foes[a].z -= dz * push; w.foes[b].x += dx * push; w.foes[b].z += dz * push; }
+    fn blast(&mut self, p: V, r: f32, dmg: f32, color: u32) {
+        self.fx(if color == FIRE { CUT } else { RING }, p, p, color, r);
+        for i in 0..self.foes.len() {
+            let f = &mut self.foes[i];
+            let v = f.p - p;
+            if f.hp > 0. && v.len() < r {
+                if color == ICE {
+                    f.cold = 1.6;
+                }
+                if f.kind != 4 {
+                    f.p = (f.p + v.unit() * 0.65).bound();
+                }
+                self.hit(i, dmg, color);
+            }
         }
     }
-
-    // The blade: every foe within reach, all around.
-    w.swing -= dt;
-    w.flash = (w.flash - dt).max(0.);
-    if w.swing <= 0. && w.foes.iter().any(|f| f.alive != 0 && (f.x - hx).hypot(f.z - hz) < REACH) {
-        w.swing = SWING;
-        w.flash = 0.15;
-        for f in w.foes.iter_mut().filter(|f| f.alive != 0 && (f.x - hx).hypot(f.z - hz) < REACH) {
-            f.life -= BLOW;
-            f.hit = 0.12;
-            if f.life <= 0. { f.alive = 0; w.kills += 1; }
+    fn shoot(&mut self, p: V, v: V, dmg: f32, kind: usize) {
+        if let Some(s) = self.shots.iter_mut().find(|s| s.ttl <= 0.) {
+            *s = Shot {
+                p,
+                v,
+                dmg,
+                kind,
+                ttl: if kind == 2 { 4. } else { 1.55 },
+            };
         }
     }
-    if w.life <= 0. { w.life = 0.; w.fallen = 1; }
+    fn hurt(&mut self, amount: f32) {
+        if self.immune > 0. {
+            return;
+        }
+        self.life = (self.life - amount).max(0.);
+        self.immune = 0.28;
+        self.shake = 0.14;
+        self.fx(BURST, self.hero, self.hero, RED, amount);
+    }
+    fn period(&self, k: usize) -> f32 {
+        [0.43, 0.8, 1.65, 3.4, 2.15, 0.18, 1.7, 2.4, 2.][k] / (1. + 0.07 * self.rank[k] as f32)
+    }
+    fn skill(&mut self, k: usize, target: usize) {
+        let rank = self.rank[k] as usize;
+        let r = rank as f32;
+        let p = self.hero;
+        let q = self.foes[target].p;
+        let a = (q - p).angle();
+        let power = 1. + 0.32 * (r - 1.) + 0.022 * self.level as f32;
+        self.cool[k] = self.period(k);
+        match k {
+            0 => {
+                for j in 0..rank + 2 {
+                    self.shoot(
+                        p,
+                        V::dir(a + (j as f32 - (r + 1.) / 2.) * 0.19) * 14.,
+                        7. * power,
+                        0,
+                    );
+                }
+            }
+            1 => self.blast(p, 2.4 + r * 0.2, 13. * power, FIRE),
+            2 => {
+                let mut seen = [usize::MAX; 8];
+                let mut last = p;
+                for j in 0..rank + 2 {
+                    let Some(i) = self.nearest(last, &seen[..j]) else {
+                        break;
+                    };
+                    let to = self.foes[i].p;
+                    if j > 0 && (last - to).len() > 5. {
+                        break;
+                    }
+                    seen[j] = i;
+                    self.fx(CHAIN, last, to, VIOLET, 0.);
+                    self.hit(i, 10. * power, VIOLET);
+                    last = to;
+                }
+            }
+            3 => self.blast(p, 4. + r * 0.4, 7. * power, ICE),
+            4 => {
+                if let Some(m) = self.shots.iter_mut().find(|s| s.ttl <= 0.) {
+                    *m = Shot {
+                        p: q,
+                        v: V(0., 0.),
+                        kind: 3,
+                        ttl: 0.55,
+                        dmg: 30. * power,
+                    };
+                }
+            }
+            5 => {
+                for j in 0..rank + 1 {
+                    let blade = self.blade(j);
+                    for i in 0..self.foes.len() {
+                        if self.foes[i].hp > 0. && (self.foes[i].p - blade).len() < 0.93 {
+                            self.hit(i, 10. * power, MINT);
+                        }
+                    }
+                }
+            }
+            6 => {
+                let n = 10 + rank * 4;
+                for j in 0..n {
+                    self.shoot(p, V::dir(j as f32 * TAU / n as f32) * 10., 12. * power, 1);
+                }
+            }
+            7 => {
+                self.fx(LINE, q, p, 0xff659d, 0.);
+                self.hit(target, 12. * power, 0xff659d);
+                self.life = (self.life + 0.6 * r).min(100.);
+            }
+            _ => {
+                let dir = V::dir(a);
+                self.fx(LINE, p, p + dir * 16., 0xffed89, 0.);
+                for i in 0..self.foes.len() {
+                    let d = self.foes[i].p - p;
+                    let along = dir.dot(d);
+                    if self.foes[i].hp > 0.
+                        && (0. ..16.).contains(&along)
+                        && (d - dir * along).len() < 0.6 + r * 0.12
+                    {
+                        self.hit(i, 26. * power, 0xffed89);
+                    }
+                }
+            }
+        }
+    }
+    fn blade(&self, j: usize) -> V {
+        self.hero + V::dir(self.t * 4.2 + j as f32 * TAU / (1. + self.rank[5] as f32)) * 2.3
+    }
+    fn upgrade(&mut self, dt: f32, pick: Option<usize>) {
+        if self.offer > 0. {
+            self.offer -= dt;
+            if pick.is_some() || self.offer <= 0. {
+                let k = self.choice[pick.unwrap_or(0)];
+                self.rank[k] += 1;
+                self.offer = 0.;
+                self.cool[k] = 0.;
+                self.fx(RING, self.hero, self.hero, SKILLS[k].1, 1.8);
+                note(&format!("learn {}", SKILLS[k].0));
+            }
+        } else if self.xp >= 6 + 2 * self.level && self.rank.iter().any(|&r| r < 5) {
+            self.xp -= 6 + 2 * self.level;
+            self.level += 1;
+            let mut pool = [0; 9];
+            let mut n = 0;
+            for (k, &r) in self.rank.iter().enumerate() {
+                if r < 5 {
+                    pool[n] = k;
+                    n += 1;
+                }
+            }
+            for j in 0..n.min(3) {
+                let a = j + self.roll(n - j);
+                pool.swap(a, j);
+            }
+            for j in 0..3 {
+                self.choice[j] = pool[j % n];
+            }
+            self.offer = if self.auto { 2.5 } else { 7. };
+            note("choose");
+        }
+    }
+    fn enemies(&mut self, dt: f32) {
+        for i in 0..self.foes.len() {
+            let mut f = self.foes[i];
+            if f.hp <= 0. {
+                continue;
+            }
+            f.hit -= dt;
+            f.cold -= dt;
+            if f.cold <= 0. {
+                f.attack -= dt;
+                let d = self.hero - f.p;
+                let dist = d.len();
+                let k = f.kind;
+                if dist > if k == 2 { 5. } else { 0.55 } {
+                    f.p = f.p
+                        + d.unit()
+                            * (dt
+                                * FOE_SPEED
+                                * [1., 1.65, 0.9, 0.7, 0.83][k]
+                                * (1. + self.wave.min(20) as f32 * 0.035));
+                }
+                if dist < if k >= 3 { 1.1 } else { 0.72 } {
+                    self.hurt([7., 5., 5., 13., 17.][k]);
+                }
+                if (k == 2 || k == 4) && dist < 8. && f.attack <= 0. {
+                    let n = if k == 4 {
+                        20
+                    } else if self.wave >= 4 {
+                        3
+                    } else {
+                        1
+                    };
+                    for j in 0..n {
+                        self.shoot(
+                            f.p,
+                            V::dir(
+                                d.angle()
+                                    + if n == 3 {
+                                        (j as f32 - 1.) * 0.23
+                                    } else {
+                                        TAU * j as f32 / n as f32
+                                    },
+                            ) * 5.5,
+                            8.,
+                            2,
+                        );
+                    }
+                    f.attack = if k == 4 { 1.5 } else { 2.3 };
+                }
+            }
+            for b in &mut self.foes[..i] {
+                if b.hp <= 0. {
+                    continue;
+                }
+                let d = f.p - b.p;
+                let l = d.dot(d);
+                if l < 0.49 {
+                    let push = d.unit() * ((0.7 - l.sqrt()) * 0.35);
+                    f.p = f.p + push;
+                    b.p = (b.p - push).bound();
+                }
+            }
+            f.p = f.p.bound();
+            self.foes[i] = f;
+        }
+    }
+    fn missiles(&mut self, dt: f32) {
+        for j in 0..self.shots.len() {
+            let mut s = self.shots[j];
+            if s.ttl <= 0. {
+                continue;
+            }
+            s.ttl -= dt;
+            if s.kind == 0 {
+                if let Some(i) = self.nearest(s.p, &[]) {
+                    let aim = (self.foes[i].p - s.p).unit();
+                    s.v = (s.v + aim * (dt * 120.)).unit() * 14.;
+                }
+            }
+            s.p = s.p + s.v * dt;
+            match s.kind {
+                3 => {
+                    if s.ttl <= 0. {
+                        self.shake = 0.2;
+                        self.blast(s.p, 3., s.dmg, 0xff4931);
+                    }
+                }
+                2 => {
+                    if (s.p - self.hero).len() < 0.46 {
+                        self.hurt(s.dmg);
+                        s.ttl = 0.;
+                    }
+                }
+                _ => {
+                    if let Some(i) = self.foes.iter().position(|f| {
+                        f.hp > 0. && (f.p - s.p).len() < if f.kind >= 3 { 0.77 } else { 0.46 }
+                    }) {
+                        self.hit(i, s.dmg, if s.kind == 0 { GOLD } else { MINT });
+                        s.ttl = 0.;
+                    }
+                }
+            }
+            self.shots[j] = s;
+        }
+    }
+    fn tick(&mut self, dt: f32, mut dir: V, dash: bool, nova: bool, pick: Option<usize>) {
+        if self.dead {
+            return;
+        }
+        self.t += dt;
+        self.immune -= dt;
+        self.dash -= dt;
+        self.shake = (self.shake - dt).max(0.);
+        self.streak -= dt;
+        if self.streak <= 0. {
+            self.combo = 0;
+        }
+        for x in &mut self.effects {
+            if x.kind != 0 {
+                x.age += dt;
+                if x.age > 0.54 {
+                    x.kind = 0;
+                }
+            }
+        }
+        self.upgrade(dt, pick);
+        if self.wave == 0 {
+            self.wave();
+        }
+        if self.left == 0 && self.foes.iter().all(|f| f.hp <= 0.) {
+            self.next_wave += dt;
+            if self.next_wave >= 1.4 {
+                self.wave();
+            }
+        }
+        self.spawn -= dt;
+        if self.spawn <= 0. && self.left > 0 {
+            self.spawn();
+        }
+        if self.auto {
+            dir = (V::dir(self.t * 0.83) * 3.2 - self.hero) * 0.9;
+            for f in &self.foes {
+                let v = self.hero - f.p;
+                if f.hp > 0. && v.len() < 1.6 {
+                    dir = dir + v.unit() * (1.6 - v.len());
+                }
+            }
+        }
+        if dir.len() > 0.05 {
+            self.hero = (self.hero + dir * (dt * SPEED / dir.len().max(1.))).bound();
+        }
+        let close = self
+            .foes
+            .iter()
+            .filter(|f| f.hp > 0. && (f.p - self.hero).len() < 3.)
+            .count();
+        if self.dash <= 0. && (dash || self.auto && close >= 6) {
+            let old = self.hero;
+            let direction = if dir.len() > 0.1 {
+                dir.unit()
+            } else {
+                V::dir(self.face)
+            };
+            self.hero = (old + direction * 3.5).bound();
+            self.dash = 2.6;
+            self.immune = 0.42;
+            self.fx(LINE, old, self.hero, ICE, 0.);
+            self.blast(self.hero, 1.8, 19., GOLD);
+            note("dash");
+        }
+        if self.charge >= 100. && (nova || self.auto && close >= 4) {
+            self.charge = 0.;
+            self.shake = 0.32;
+            self.blast(self.hero, 10., 45. + self.level as f32 * 3., GOLD);
+            for s in &mut self.shots {
+                if s.kind == 2 {
+                    s.ttl = 0.;
+                }
+            }
+            note("nova");
+        }
+        self.enemies(dt);
+        if self.life <= 0. {
+            self.dead = true;
+            return;
+        }
+        for k in 0..9 {
+            self.cool[k] -= dt;
+            if self.rank[k] > 0 && self.cool[k] <= 0. {
+                if let Some(i) = self.nearest(self.hero, &[]) {
+                    let d = self.foes[i].p - self.hero;
+                    self.face = d.angle();
+                    if d.len()
+                        < match k {
+                            1 => 2.55,
+                            3 => 4.,
+                            5 => 3.3,
+                            _ => 15.,
+                        }
+                    {
+                        self.skill(k, i);
+                    }
+                }
+            }
+        }
+        self.missiles(dt);
+        self.dead = self.life <= 0.;
+    }
 }
-
-fn draw(w: &World, i: &bboxy450_wasm::RawInput) {
-    sky(0x0d0b16);
-    camera([w.x, 0., w.z], 0., 0.95, 17., 40.);
-    // The ground: tiles around the hero, in a lantern's light.
-    let (cx, cz) = (w.x.round() as i32, w.z.round() as i32);
-    for gx in cx - 20..=cx + 20 {
-        for gz in cz - 10..=cz + 10 {
-            let shade = if (gx + gz) & 1 == 0 { 0x2a3a2c } else { 0x243326 };
-            let rock = ((gx.wrapping_mul(73856093) ^ gz.wrapping_mul(19349663)) & 31) == 0;
-            box3([gx as f32, -0.3, gz as f32], [1., 0.3, 1.], if rock { 0x4a4a52 } else { shade }, 0.);
-            if rock { box3([gx as f32, 0., gz as f32], [0.6, 0.45, 0.6], 0x5a5866, 0.); }
+#[cfg(not(test))]
+#[unsafe(no_mangle)]
+pub extern "C" fn frame(dt: f32) {
+    let i = input();
+    let w = world();
+    let mut keys = 0;
+    for (n, c) in [
+        key::SPACE,
+        b'e' as u32,
+        b'b' as u32,
+        b'1' as u32,
+        b'2' as u32,
+        b'3' as u32,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if key(c) {
+            keys |= 1 << n;
         }
     }
-    // The ring the blade reaches, flashing as it cuts.
-    if w.flash > 0. {
-        for k in 0..24 {
-            let a = k as f32 / 24. * core::f32::consts::TAU;
-            box3([w.x + a.cos() * REACH, 0.05, w.z + a.sin() * REACH], [0.25, 0.08, 0.25], 0xffb060, 2.);
+    let press = (keys & !w.held) | view::button(&i);
+    w.held = keys;
+    if w.dead {
+        if press & 1 != 0 || i.tap != 0 {
+            *w = fresh();
+            w.held = keys;
+        }
+    } else {
+        if press & 4 != 0 {
+            w.auto = !w.auto;
+            note(if w.auto { "pilot on" } else { "pilot off" });
+        }
+        let mut dir = V(
+            (key(b'd' as u32) || key(key::RIGHT)) as u8 as f32
+                - (key(b'a' as u32) || key(key::LEFT)) as u8 as f32,
+            (key(b's' as u32) || key(key::DOWN)) as u8 as f32
+                - (key(b'w' as u32) || key(key::UP)) as u8 as f32,
+        );
+        let pick = (0..3).find(|&j| press & (8 << j) != 0 || i.tap != 0 && view::over(&i, j));
+        if i.down != 0 && !view::over_bar(&i) {
+            dir = view::pointer(w, &i) - w.hero;
+        }
+        if dir.len() > 0.1 {
+            if w.auto {
+                note("steer");
+            }
+            w.auto = false;
+        }
+        let n = (dt.clamp(0., 0.1) * 60.).ceil().max(1.) as usize;
+        for step in 0..n {
+            w.tick(
+                dt.clamp(0., 0.1) / n as f32,
+                dir,
+                step == 0 && press & 1 != 0,
+                step == 0 && press & 2 != 0,
+                pick.filter(|_| step == 0),
+            );
         }
     }
-    // The hero: a lantern-bearer.
-    box3([w.x, 0., w.z], [0.55, 0.8, 0.4], 0x3a5a8a, 0.);
-    box3([w.x, 0.8, w.z], [0.4, 0.4, 0.4], 0xe0c0a0, 0.);
-    box3([w.x + 0.4, 0.55, w.z], [0.18, 0.22, 0.18], 0xffd060, 3.);
-    // The horde.
-    for f in w.foes.iter().filter(|f| f.alive != 0) {
-        let (body, size) = match f.kind { 0 => (0x6a8a3a, 0.5), 1 => (0x8a5a9a, 0.4), _ => (0x9a4a3a, 0.7) };
-        let c = if f.hit > 0. { 0xffffff } else { body };
-        box3([f.x, 0., f.z], [size, size * 1.1, size], c, if f.hit > 0. { 1.5 } else { 0. });
-        box3([f.x, size * 1.1, f.z], [size * 0.3, 0.08, size * 0.3], 0xff3030, 1.5);
-    }
-    // What you need to know.
-    rect(16., 16., 204., 16., 0x000000, 0.5);
-    rect(18., 18., 200. * (w.life / HERO_LIFE).max(0.), 12., 0xd04040, 1.);
-    let mut buf = [0u8; 48];
-    text(16., 40., fmt(&mut buf, "kills ", w.kills, "  time ", w.t as u32), 2., 0xffe08a);
-    if w.fallen != 0 {
-        let msg = "FALLEN - tap or press space to rise";
-        rect(0., i.h / 2. - 30., i.w, 60., 0x000000, 0.6);
-        text(i.w / 2. - msg.len() as f32 * 9., i.h / 2. - 13., msg, 3., 0xff8a70);
-    }
+    view::draw(w, &i);
 }
-
-/// "a" n "b" m, without a heap.
-fn fmt<'a>(buf: &'a mut [u8; 48], a: &str, n: u32, b: &str, m: u32) -> &'a str {
-    let mut len = 0;
-    let mut put = |s: &[u8], buf: &mut [u8; 48]| { for &c in s { if len < 48 { buf[len] = c; len += 1; } } };
-    let num = |mut v: u32| { let mut d = [0u8; 10]; let mut k = 10; loop { k -= 1; d[k] = b'0' + (v % 10) as u8; v /= 10; if v == 0 { break; } } (d, k) };
-    put(a.as_bytes(), buf);
-    let (d, k) = num(n); put(&d[k..], buf);
-    put(b.as_bytes(), buf);
-    let (d, k) = num(m); put(&d[k..], buf);
-    core::str::from_utf8(&buf[..len]).unwrap_or("")
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unattended_run() {
+        let mut w = fresh();
+        let mut boss = false;
+        for _ in 0..60 * 180 {
+            w.tick(1. / 60., V::default(), false, false, None);
+            boss |= w.foes.iter().any(|f| f.hp > 0. && f.kind == 4);
+            if w.dead {
+                break;
+            }
+        }
+        println!(
+            "time {} wave {} kills {} hp {} ranks {:?}",
+            w.t, w.wave, w.kills, w.life, w.rank
+        );
+        assert!(boss && w.wave >= 4 && w.kills >= 108);
+    }
+    #[test]
+    fn pick_or_expire_exactly_once() {
+        for pick in [None, Some(0), Some(1), Some(2)] {
+            let mut w = fresh();
+            w.xp = 8;
+            w.upgrade(0., None);
+            let k = w.choice[pick.unwrap_or(0)];
+            let before = w.rank;
+            w.upgrade(3., pick);
+            w.upgrade(4., Some(2));
+            assert_eq!(w.rank[k], before[k] + 1);
+            assert_eq!(w.rank.iter().sum::<u8>(), 4);
+            assert_eq!(w.offer, 0.);
+        }
+    }
+    #[test]
+    fn dash_and_nova() {
+        let mut w = fresh();
+        w.auto = false;
+        w.charge = 100.;
+        w.shoot(V(3.5, 0.), V::default(), 20., 2);
+        w.tick(0.01, V(1., 0.), true, true, None);
+        assert!(w.hero.0 > 3. && w.dash > 0. && w.immune > 0.);
+        assert_eq!(w.life, 100.);
+        assert!(w.shots.iter().all(|s| s.kind != 2 || s.ttl <= 0.));
+        assert!(w.charge < 100.);
+    }
+    #[test]
+    fn death_stops_combat_and_fresh_run_resets_progress() {
+        let mut w = fresh();
+        w.auto = false;
+        w.life = 1.;
+        w.kills = 22;
+        w.wave = 2;
+        w.foes[0] = Foe {
+            hp: 10.,
+            ..Default::default()
+        };
+        w.rank[7] = 5;
+        w.tick(0.01, V::default(), false, false, None);
+        assert!(w.dead);
+        let t = w.t;
+        w.tick(0.01, V(1., 0.), true, true, None);
+        assert_eq!(w.t, t);
+        let reset = fresh();
+        assert_eq!((reset.kills, reset.wave, reset.rank[7]), (0, 0, 0));
+    }
+    #[test]
+    fn each_skill_hits() {
+        for k in 0..9 {
+            let mut w = fresh();
+            w.rank[k] = 1;
+            w.life = 50.;
+            w.foes[0] = Foe {
+                hp: 100.,
+                p: w.blade(0),
+                ..Default::default()
+            };
+            w.skill(k, 0);
+            for _ in 0..40 {
+                w.missiles(1. / 60.);
+            }
+            assert!(w.foes[0].hp < 100., "{}", SKILLS[k].0);
+            if k == 3 {
+                assert!(w.foes[0].cold > 0.);
+            }
+            if k == 7 {
+                assert!(w.life > 50.);
+            }
+        }
+    }
 }

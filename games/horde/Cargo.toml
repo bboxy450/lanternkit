@@ -1,13 +1,19 @@
+# Lanternkit • https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 [package]
 name = "horde"
 version = "0.1.0"
 edition = "2024"
+publish = false
+license-file = "../../LICENSE"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-bboxy450-wasm = { git = "https://github.com/bboxy450/bboxy450-wasm", default-features = false }
+bboxy450-wasm = { git = "https://github.com/bboxy450/bboxy450-wasm", rev = "ee970bbc53f24b4ba9367fd7ab48bc3ab1e11c74", default-features = false }
+
+[dev-dependencies]
+bbt_yarn = { package = "bboxy450-yarn", version = "=0.2.0", default-features = false, features = ["macros", "model"] }
 
 [profile.release]
 opt-level = "s"

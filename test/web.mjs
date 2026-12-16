@@ -59,7 +59,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const GAMES = [
   ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
   ['lanternmarch2', ['Enter', '1'], 'begin', 'battle '],
-  ['horde', null, null, null],
+  ['horde', ['b'], 'pilot off', 'first blood'],
 ];
 for (const [game, key, started, bot] of GAMES) {
   await send('Page.navigate', { url: `${base}?game=${game}` });

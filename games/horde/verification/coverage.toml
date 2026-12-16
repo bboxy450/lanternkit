@@ -1,0 +1,7 @@
+[horde]
+model = "examples/horde_model.rs"
+controls = ["BrokenHorde", "StuckHorde"]
+source = ["src/lib.rs","src/view.rs","src/art.rs"]
+bounds = "One living hero, one offer, parity of earned and granted ranks. Level issues only while idle. Timeout weakly fair while play continues."
+implementation_only = "Combat, death/reset, rank caps, input edges, actual seconds, drawing and live swap."
+witness = ["src/lib.rs","../../tests/swap.rs"]

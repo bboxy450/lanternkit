@@ -9,7 +9,7 @@ it while it runs.
 |---|---|
 | [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2) | the autobattler action RPG: you move, the hero fights by itself |
 | [Lanternmarch 2](https://github.com/bboxy450/lanternmarch2) | the adventure map with card battles |
-| `games/horde` | the first cartridge: a ring blade against a horde |
+| `games/horde` | one hero against four gates, nine automatic skills and an Ash King every third wave |
 
 - **Cartridges** are wasm modules on [bboxy450-wasm](https://github.com/bboxy450/bboxy450-wasm):
   they draw boxes in a lit world plus rectangles and text, read the pointer and keys, and keep
@@ -45,3 +45,11 @@ interpreter on iOS) and wgpu draws it: that is the engine under test. In the bro
 own WebAssembly runs it and `docs/bboxy.js` (copied from bboxy450-wasm's `web/`) provides the same
 imports and draws the same picture in WebGL2. Each game's own tests drive the native host; `make
 web-test` drives the web one.
+
+## Horde
+
+Survive the four gates. The hero moves, fires and learns skills automatically.
+Use WASD, arrows or hold the pointer to steer. B toggles automatic movement.
+Space dashes, E spends a full charge on a blast that clears incoming shots.
+Choose a skill with 1–3 or tap its card before the first option is taken.
+After falling, tap or press Space to retry. Close the window to stop.
