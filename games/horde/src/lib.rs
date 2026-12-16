@@ -12,6 +12,9 @@ mod view;
 
 const FOE_SPEED: f32 = 2.2;
 const SPEED: f32 = 5.8;
+const DASH_RANGE: f32 = 3.5;
+const DASH_IMMUNITY: f32 = 0.42;
+const SHOT_RADIUS: f32 = 0.46;
 const LIMIT: f32 = 9.7;
 const RED: u32 = 0xff385d;
 const GOLD: u32 = 0xffc553;
@@ -89,6 +92,19 @@ struct Foe {
     cold: f32,
     attack: f32,
     kind: usize,
+}
+impl Foe {
+    fn reach(self) -> f32 {
+        if self.kind >= 3 { 1.1 } else { 0.72 }
+    }
+    fn velocity(self, toward: V, distance: f32, wave: u32) -> V {
+        if distance <= if self.kind == 2 { 5. } else { 0.55 } {
+            return V::default();
+        }
+        let speed =
+            FOE_SPEED * [1., 1.65, 0.9, 0.7, 0.83][self.kind] * (1. + wave.min(20) as f32 * 0.035);
+        toward * (speed / distance)
+    }
 }
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
@@ -455,15 +471,8 @@ impl World {
                 let d = self.hero - f.p;
                 let dist = d.len();
                 let k = f.kind;
-                if dist > if k == 2 { 5. } else { 0.55 } {
-                    f.p = f.p
-                        + d.unit()
-                            * (dt
-                                * FOE_SPEED
-                                * [1., 1.65, 0.9, 0.7, 0.83][k]
-                                * (1. + self.wave.min(20) as f32 * 0.035));
-                }
-                if dist < if k >= 3 { 1.1 } else { 0.72 } {
+                f.p = f.p + f.velocity(d, dist, self.wave) * dt;
+                if dist < f.reach() {
                     self.hurt([7., 5., 5., 13., 17.][k]);
                 }
                 if (k == 2 || k == 4) && dist < 8. && f.attack <= 0. {
@@ -530,7 +539,7 @@ impl World {
                     }
                 }
                 2 => {
-                    if (s.p - self.hero).len() < 0.46 {
+                    if (s.p - self.hero).len() < SHOT_RADIUS {
                         self.hurt(s.dmg);
                         s.ttl = 0.;
                     }
@@ -546,6 +555,62 @@ impl World {
             }
             self.shots[j] = s;
         }
+    }
+    // Lanternkit Horde pilot. Keep credit: https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
+    fn pilot(&self) -> (V, bool) {
+        // Compare standing still and 16 paths over the next half second.
+        // Each threat contributes at closest approach, including between frames.
+        const N: usize = 16;
+        const H: f32 = 0.5;
+        let cost = |p: V| p.dot(p) * 0.012;
+        let mut paths = [(V::default(), 0., 0.); N + 1];
+        for (i, path) in paths[1..].iter_mut().enumerate() {
+            let dir = V::dir(TAU * i as f32 / N as f32);
+            let end = self.hero + dir * (SPEED * H);
+            let wall = end - end.bound();
+            *path = (
+                dir,
+                cost(end) + 0.08 + wall.dot(wall) * 5.,
+                cost((self.hero + dir * DASH_RANGE).bound()),
+            );
+        }
+        paths[0].1 = cost(self.hero);
+        let mut avoid = |p: V, velocity: V, radius: f32, ttl: f32| {
+            let offset = p - self.hero;
+            for (dir, risk, landing) in &mut paths {
+                let v = velocity - *dir * SPEED;
+                let t = (-offset.dot(v) / v.dot(v).max(0.001)).clamp(0., ttl.min(H));
+                let d = offset + v * t;
+                let gap = d.dot(d).sqrt() - radius;
+                *risk += (1.4 - gap).max(0.).powi(2) * (1. - t) + 25. * (0.2 - gap).max(0.);
+                let after = p + velocity * DASH_IMMUNITY - (self.hero + *dir * DASH_RANGE).bound();
+                *landing += (2. - (after.dot(after).sqrt() - radius)).max(0.).powi(2);
+            }
+        };
+        for f in &self.foes {
+            if f.hp <= 0. || f.cold > H {
+                continue;
+            }
+            let toward = self.hero - f.p;
+            let distance = toward.len();
+            if distance < 9. {
+                avoid(f.p, f.velocity(toward, distance, self.wave), f.reach(), H);
+            }
+        }
+        for s in &self.shots {
+            if s.kind == 2 && s.ttl > 0. {
+                avoid(s.p, s.v, SHOT_RADIUS, s.ttl);
+            }
+        }
+        let best = paths.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        if best.1 > 6. && self.dash <= 0. && self.immune <= 0. {
+            let escape = paths[1..]
+                .iter()
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .unwrap();
+            return (escape.0, true);
+        }
+        (best.0, false)
     }
     fn tick(&mut self, dt: f32, mut dir: V, dash: bool, nova: bool, pick: Option<usize>) {
         if self.dead {
@@ -581,14 +646,9 @@ impl World {
         if self.spawn <= 0. && self.left > 0 {
             self.spawn();
         }
+        let mut escape = false;
         if self.auto {
-            dir = (V::dir(self.t * 0.83) * 3.2 - self.hero) * 0.9;
-            for f in &self.foes {
-                let v = self.hero - f.p;
-                if f.hp > 0. && v.len() < 1.6 {
-                    dir = dir + v.unit() * (1.6 - v.len());
-                }
-            }
+            (dir, escape) = self.pilot();
         }
         if dir.len() > 0.05 {
             self.hero = (self.hero + dir * (dt * SPEED / dir.len().max(1.))).bound();
@@ -598,16 +658,16 @@ impl World {
             .iter()
             .filter(|f| f.hp > 0. && (f.p - self.hero).len() < 3.)
             .count();
-        if self.dash <= 0. && (dash || self.auto && close >= 6) {
+        if self.dash <= 0. && (dash || escape) {
             let old = self.hero;
             let direction = if dir.len() > 0.1 {
                 dir.unit()
             } else {
                 V::dir(self.face)
             };
-            self.hero = (old + direction * 3.5).bound();
+            self.hero = (old + direction * DASH_RANGE).bound();
             self.dash = 2.6;
-            self.immune = 0.42;
+            self.immune = DASH_IMMUNITY;
             self.fx(LINE, old, self.hero, ICE, 0.);
             self.blast(self.hero, 1.8, 19., GOLD);
             note("dash");
@@ -717,6 +777,40 @@ pub extern "C" fn frame(dt: f32) {
 mod tests {
     use super::*;
     #[test]
+    fn pilot_holds_clear_ground_and_dodges_from_either_side() {
+        for side in [-1., 1.] {
+            let mut w = fresh();
+            w.wave = 1;
+            w.shoot(V(2.5 * side, 0.), V(-5.5 * side, 0.), 8., 2);
+            let mut lateral: f32 = 0.;
+            for _ in 0..60 {
+                w.tick(1. / 60., V::default(), false, false, None);
+                lateral = lateral.max(w.hero.1.abs());
+            }
+            assert!(lateral > SHOT_RADIUS && w.life == 100. && w.dash <= 0.);
+        }
+        let mut w = fresh();
+        w.t = 12.;
+        w.shoot(V(2., 0.), V(5.5, 0.), 8., 2);
+        assert_eq!(w.pilot().0.len(), 0.);
+    }
+
+    #[test]
+    fn pilot_escapes_a_corner_between_attacks() {
+        let mut w = fresh();
+        w.hero = V(LIMIT, LIMIT);
+        w.foes[0] = Foe {
+            p: w.hero - V(0.3, 0.),
+            hp: 100.,
+            ..Default::default()
+        };
+        let (dir, escape) = w.pilot();
+        assert!(escape && dir.0 < 0. && dir.1 < 0.);
+        w.dash = 1.;
+        assert!(!w.pilot().1);
+    }
+
+    #[test]
     fn unattended_run() {
         let mut w = fresh();
         let mut boss = false;
@@ -731,7 +825,7 @@ mod tests {
             "time {} wave {} kills {} hp {} ranks {:?}",
             w.t, w.wave, w.kills, w.life, w.rank
         );
-        assert!(boss && w.wave >= 4 && w.kills >= 108);
+        assert!(boss && !w.dead && w.wave >= 10 && w.kills >= 500);
     }
     #[test]
     fn pick_or_expire_exactly_once() {

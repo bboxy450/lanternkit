@@ -30,5 +30,5 @@ Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).
 ## Horde
 
 - Voxel models in `games/horde/src/art.rs` copied from [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2), generated from [Lanterndelve](https://github.com/bboxy450/lanterndelve). See [the original MIT notice](games/horde/LICENSE-Lanterndelve.txt).
-- Model placement and lighting adapted from Lanterndelve 2. The autonomous hero is inspired by both games.
+- Model placement and lighting adapted from Lanterndelve 2. The autonomous hero is inspired by both games. The predictive dodge logic is original to Lanternkit.
 - The model export and verification scripts are adapted from Lanternkit's Tide, with upstream notices retained.
