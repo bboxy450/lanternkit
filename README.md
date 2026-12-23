@@ -10,6 +10,12 @@ it while it runs.
 | [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2) | the autobattler action RPG: you move, the hero fights by itself |
 | [Lanternmarch 2](https://github.com/bboxy450/lanternmarch2) | the adventure map with card battles |
 | `games/horde` | one hero against four gates, nine automatic skills and an Ash King every third wave |
+| Tidekin | evolve a reef creature over six generations |
+| Wickwarren | defend the Ember and take control of your minions |
+
+Build the site with `make web` alongside sibling checkouts of `lanterndelve2`, `lanternmarch2`, `tidekin` and `wickwarren`.
+The bar also links to the original [Lanterndelve](https://bboxy450.github.io/lanterndelve/)
+and [Lanternmarch](https://bboxy450.github.io/lanternmarch/). On phones, tap the current title to switch games.
 
 - **Cartridges** are wasm modules on [bboxy450-wasm](https://github.com/bboxy450/bboxy450-wasm):
   they draw boxes in a lit world plus rectangles and text, read the pointer and keys, and keep

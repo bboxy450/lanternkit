@@ -1,3 +1,4 @@
+# Keep origin and credit reuse. https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 # Lanternkit — every way to build, play and check it. `make help` lists them.
 CART ?= games/horde
 WASM  = $(CART)/target/wasm32-unknown-unknown/release/$(notdir $(CART)).wasm
@@ -27,11 +28,11 @@ test: shot
 	cargo test --release --test swap
 
 # The arcade: one page, every game, run by the browser through bboxy450-wasm's web host.
-GAMES = ../lanterndelve2 ../lanternmarch2 games/horde
+GAMES = ../lanterndelve2 ../lanternmarch2 games/horde ../tidekin ../wickwarren
 WASM_HOST ?= ../../bboxy450-wasm/web/bboxy.js
 web:
 	@for g in $(GAMES); do cargo build --release --target wasm32-unknown-unknown --manifest-path $$g/Cargo.toml || exit 1; \
-	  n=$$(basename $$g); cp $$g/target/wasm32-unknown-unknown/release/$$n.wasm docs/carts/$$n.wasm; done
+	  n=$$(basename $$g); cp $$g/target/wasm32-unknown-unknown/release/$$n.wasm docs/carts/$$n.wasm || exit 1; done
 	cp $(WASM_HOST) docs/bboxy.js
 	@ls -la docs/carts
 

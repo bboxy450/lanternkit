@@ -1,18 +1,32 @@
 <!doctype html>
-<!-- Lanternkit — https://github.com/bboxy450/lanternkit. Origin and credit policy: ATTRIBUTION.md in that repository. -->
+<!-- Lanternkit — https://github.com/bboxy450/lanternkit. Keep origin and credit reuse. https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lanternkit</title>
 <style>
   html, body { margin: 0; height: 100%; background: #08070c; color: #e9e2d0; font: 15px/1.4 ui-monospace, Menlo, monospace; }
   body { display: flex; flex-direction: column; }
-  header { display: flex; gap: 10px; align-items: center; padding: 10px 14px; flex-wrap: wrap; }
-  h1 { font-size: 17px; margin: 0 12px 0 0; color: #ffe08a; font-weight: 600; }
-  button { background: #1a1612; color: #e9e2d0; border: 1px solid #3a3020; border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
-  button[aria-pressed=true] { background: #3a3020; border-color: #ffe08a; color: #ffe08a; }
-  .hint { color: #9a927e; margin-left: auto; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 20px; background: #14131c; border-bottom: 1px solid #373342; padding: 8px 18px; font: 600 14px/1.25 system-ui, sans-serif; }
+  h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 19px; letter-spacing: -.5px; color: #ffdc8c; }
+  svg { width: 20px; fill: currentColor; filter: drop-shadow(0 0 7px #ffa52d55); }
+  nav { display: flex; gap: 4px; }
+  a, button { border: 0; color: #c4c1d2; font: inherit; text-decoration: none; padding: 11px 12px; border-radius: 8px; cursor: pointer; }
+  button, a:hover { background: #302e40; color: white; }
+  a[aria-current] { background: #ffda88; color: #2b1c0c; }
+  :focus-visible { outline: 2px solid #84e1dc; outline-offset: 1px; }
+  button { display: none; }
+  small { margin-left: auto; color: #b0abbe; font-weight: 400; }
+  @media (max-width: 1220px) { small { display: none; } }
+  @media (max-width: 1060px) {
+    header { justify-content: space-between; padding: 6px 12px; position: relative; z-index: 1; }
+    button { display: block; }
+    button[aria-expanded=false] + nav { display: none; }
+    nav { position: absolute; top: 100%; inset-inline: 0; background: #14131c; padding: 8px; display: grid; grid-template-columns: repeat(2, 1fr); box-shadow: 0 12px 24px #0008; max-height: 70vh; overflow: auto; }
+    a { padding: 14px 8px; }
+    a[aria-current] { grid-column: 1 / -1; grid-row: 1; }
+  }
   main { flex: 1; position: relative; min-height: 0; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
   #err { position: absolute; inset: auto 0 0 0; padding: 10px 14px; background: #3a0f0c; color: #ffb3a8; display: none; }
@@ -20,46 +34,50 @@
 </head>
 <body>
 <header>
-  <h1>Lanternkit</h1>
-  <nav id="games"></nav>
-  <span class="hint">Every game here is one wasm file run by the bboxy450-wasm web host. Hold Backspace to rewind.</span>
+  <h1><svg aria-hidden="true" viewBox="0 0 20 26"><path d="M7 1h6v4h2v2h3v3H2V7h3V5h2zm2 2v2h2V3zM3 11h2v10H3zm12 0h2v10h-2zM2 22h16v2h-6v2H8v-2H2z" fill-rule="evenodd"/><path fill="#ff943e" d="M7 15h2v-4h2v3h2v7H7z"/></svg>Lanternkit</h1>
+  <button aria-controls="games" aria-expanded="false">Games ▾</button>
+  <nav id="games" aria-label="Games">
+    <a href="?game=lanterndelve2">Lanterndelve 2</a>
+    <a href="?game=lanternmarch2">Lanternmarch 2</a>
+    <a href="?game=horde">Horde</a>
+    <a href="?game=tidekin">Tidekin</a>
+    <a href="?game=wickwarren">Wickwarren</a>
+    <a href="https://bboxy450.github.io/lanterndelve/">Lanterndelve ↗</a>
+    <a href="https://bboxy450.github.io/lanternmarch/">Lanternmarch ↗</a>
+  </nav>
+  <small>Hold Backspace to rewind</small>
 </header>
 <main><canvas id="screen" tabindex="0"></canvas><div id="err"></div></main>
 <script type="module">
 import { play } from './bboxy.js';
-const GAMES = [
-  ['lanterndelve2', 'Lanterndelve 2'],
-  ['lanternmarch2', 'Lanternmarch 2'],
-  ['horde', 'Horde'],
-];
-const canvas = document.getElementById('screen');
-const nav = document.getElementById('games');
-const err = document.getElementById('err');
-let game = null;
-async function start(key) {
-  game?.stop();
-  err.style.display = 'none';
-  for (const b of nav.children) b.setAttribute('aria-pressed', b.dataset.key === key);
-  history.replaceState(null, '', `?game=${key}`);
-  try {
-    window.logs = []; window.drawn = { n: 0 };
-    game = await play(canvas, `carts/${key}.wasm`, {
-      log: (line) => { console.log(line); window.logs.push(line); },
-      onframe: (f) => { window.drawn = { boxes: f.boxes.length / 10, rects: f.rects.length / 8, n: window.drawn.n + 1 }; },
-      onerror: (e) => { err.textContent = `the cartridge stopped: ${e}`; err.style.display = 'block'; } });
-    window.game = game;
-    document.title = `${game.meta.title || key} - Lanternkit`;
-    canvas.focus();
-  } catch (e) { err.textContent = String(e); err.style.display = 'block'; }
-}
-for (const [key, name] of GAMES) {
-  const b = document.createElement('button');
-  b.textContent = name; b.dataset.key = key;
-  b.onclick = () => start(key);
-  nav.append(b);
-}
+const toggle = document.querySelector('button');
+const carts = [...document.querySelectorAll('a[href^="?game="]')];
 const want = new URLSearchParams(location.search).get('game');
-start(GAMES.some(([k]) => k === want) ? want : GAMES[0][0]);
+const current = carts.find(a => a.search === '?game=' + want) || carts[0];
+const key = new URL(current.href).searchParams.get('game');
+current.setAttribute('aria-current', 'page');
+toggle.textContent = current.textContent + ' ▾';
+toggle.setAttribute('aria-label', 'Games, playing ' + current.textContent);
+toggle.onclick = () => toggle.setAttribute('aria-expanded', toggle.getAttribute('aria-expanded') !== 'true');
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.focus();
+  }
+});
+const canvas = document.getElementById('screen');
+const err = document.getElementById('err');
+canvas.onpointerdown = () => toggle.setAttribute('aria-expanded', 'false');
+try {
+  window.logs = []; window.drawn = { n: 0 };
+  const game = await play(canvas, `carts/${key}.wasm`, {
+    log: (line) => { console.log(line); window.logs.push(line); },
+    onframe: (f) => { window.drawn = { boxes: f.boxes.length / 9, rects: f.rects.length / 8, n: window.drawn.n + 1 }; },
+    onerror: (e) => { err.textContent = `the cartridge stopped: ${e}`; err.style.display = 'block'; } });
+  window.game = game;
+  document.title = current.textContent + ' - Lanternkit';
+  canvas.focus();
+} catch (e) { err.textContent = String(e); err.style.display = 'block'; }
 </script>
 </body>
 </html>

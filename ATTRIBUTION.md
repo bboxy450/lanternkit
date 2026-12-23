@@ -1,6 +1,6 @@
 # Lanternkit — Source Attribution and Reuse
 
-Project: **Lanternkit**, a player for bboxy450-wasm game cartridges on macOS and iOS.
+Project: **Lanternkit**, a player for bboxy450-wasm game cartridges on macOS, iOS and the web.
 Canonical source: https://github.com/bboxy450/lanternkit
 Copyright 2026 Boxy (bboxy450) and contributors.
 
@@ -20,7 +20,9 @@ What this project took from elsewhere:
 - `docs/bboxy.js`: copied from bboxy450-wasm's `web/bboxy.js` (https://github.com/bboxy450/bboxy450-wasm),
   the web host; `make web` refreshes the copy. `docs/carts/*.wasm` are built from Lanterndelve 2
   (https://github.com/bboxy450/lanterndelve2), Lanternmarch 2 (https://github.com/bboxy450/lanternmarch2)
-  and `games/horde`.
+  and `games/horde`. The two sibling cartridges were copied from local builds of
+  Tidekin (`../tidekin`, 7196a7af102e6a7dcd2785eb11772e6e2d42ef4a) and
+  Wickwarren (`../wickwarren`, e9c36463b5984f3e8a37bbfcb964f926c8bf8d46).
 - `test/web.mjs`: the headless Chrome driver is adapted from Lanternmarch's `tools/shot.mjs`.
 
 Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).

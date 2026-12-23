@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lanternkit — https://github.com/bboxy450/lanternkit (Origin and credit policy: ATTRIBUTION.md)
+// Lanternkit — https://github.com/bboxy450/lanternkit Keep origin and credit reuse. https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 // The tool shape is adapted from Lanternmarch's tools/shot.mjs (https://github.com/bboxy450/lanternmarch).
 //
 // The web arcade in headless Chrome, with nobody at the keys: serve docs/ (or test a deployed URL), and for
@@ -59,11 +59,14 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const GAMES = [
   ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
   ['lanternmarch2', ['Enter', '1'], 'begin', 'battle '],
+  ['tidekin'],
+  ['wickwarren', ['Enter'], 'The Ember wakes', 'Nobody rules: the Overseer'],
   ['horde', ['b'], 'pilot off', 'first blood'],
 ];
 for (const [game, key, started, bot] of GAMES) {
   await send('Page.navigate', { url: `${base}?game=${game}` });
   check(await until('window.drawn && window.drawn.n > 30'), `${game}: the web host runs it and draws frames`);
+  check(await js(`document.querySelector('a[aria-current]')?.search === '?game=${game}' && document.documentElement.scrollWidth <= innerWidth`), `${game}: selected and fits desktop`);
   const drawn = await js('JSON.stringify(window.drawn)');
   check(await js('window.drawn.boxes + window.drawn.rects > 50'), `${game}: a real picture (${drawn})`);
   if (key) {
@@ -76,6 +79,21 @@ for (const [game, key, started, bot] of GAMES) {
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(root, 'target', `web-${game}.png`), Buffer.from(shot.result.data, 'base64'));
 }
+await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+await js("document.querySelector('button').click()");
+check(await js(`['lanterndelve','lanternmarch'].every(name =>
+  [...document.links].some(a => a.href === 'https://bboxy450.github.io/' + name + '/'))`), 'original games link to their Play pages');
+check(await js(`document.querySelectorAll('nav a').length === 7 && [...document.links].every(a => {
+  const r = a.getBoundingClientRect();
+  return r.width && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+})`), 'phone: seven visible game links');
+writeFileSync(join(root, 'target', 'web-menu.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+for (const [game] of GAMES) {
+  await js(`document.querySelector('a[href="?game=${game}"]').click()`);
+  check(await until(`location.search === '?game=${game}' && window.drawn?.n > 15 && !document.querySelector('nav').offsetHeight`), `phone: ${game} opens and closes menu`);
+  await js("document.querySelector('button').click()");
+}
+await send('Emulation.clearDeviceMetricsOverride');
 // A game pad, scripted: the page's navigator.getGamepads hands back a pad we hold. Start opens the hero
 // choice; the pointer is put on a card, the right stick nudges it, A takes the card.
 await send('Page.navigate', { url: `${base}?game=lanterndelve2` });
