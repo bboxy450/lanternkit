@@ -22,7 +22,7 @@ What this project took from elsewhere:
   (https://github.com/bboxy450/lanterndelve2), Lanternmarch 2 (https://github.com/bboxy450/lanternmarch2)
   and `games/horde`. The two sibling cartridges were copied from local builds of
   Tidekin (`../tidekin`, 7196a7af102e6a7dcd2785eb11772e6e2d42ef4a) and
-  Wickwarren (`../wickwarren`, e9c36463b5984f3e8a37bbfcb964f926c8bf8d46).
+  Wickwarren (`../wickwarren`, 20de25ead02b8942e55ef076be9f79c7a17bda06).
 - `test/web.mjs`: the headless Chrome driver is adapted from Lanternmarch's `tools/shot.mjs`.
 
 Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).

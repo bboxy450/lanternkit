@@ -74,6 +74,12 @@ for (const [game, key, started, bot] of GAMES) {
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(started)}))`, 3000), `${game}: a key press starts it (${started})`);
     await send('Page.reload'); // fresh page: now let the built-in player take over after three idle seconds
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
+    if (game === 'wickwarren') {
+      check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&
+        window.logs.some(l => l.includes('furnishes a nest')) &&
+        window.logs.some(l => l.startsWith('Blueprint: Larder'))`, 40000),
+        'wickwarren: Overseer finishes the nest and starts the larder');
+    }
     await sleep(4000);
   } else await sleep(3000);
   const shot = await send('Page.captureScreenshot', { format: 'png' });
