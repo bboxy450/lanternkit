@@ -28,7 +28,7 @@ test: shot
 	cargo test --release --test swap
 
 # The arcade: one page, every game, run by the browser through bboxy450-wasm's web host.
-GAMES = ../lanterndelve2 ../lanternmarch2 games/horde ../tidekin ../wickwarren
+GAMES = ../lanterndelve2 ../lanternmarch2 games/horde ../tidekin ../wickwarren games/wreck
 WASM_HOST ?= ../../bboxy450-wasm/web/bboxy.js
 web:
 	@for g in $(GAMES); do cargo build --release --target wasm32-unknown-unknown --manifest-path $$g/Cargo.toml || exit 1; \

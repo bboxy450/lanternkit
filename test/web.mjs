@@ -55,15 +55,16 @@ await mkdir(join(root, 'target'), { recursive: true });
 
 let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
-// For each game: the keys a person starts it with, and what its log begins with when they have.
+// For each game: manual keys, manual and autoplay log prefixes, and an optional autoplay key.
 const GAMES = [
   ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
   ['lanternmarch2', ['Enter', '1'], 'begin', 'battle '],
   ['tidekin'],
+  ['wreck', [' '], 'wreck smash', 'wreck auto', 'p'],
   ['wickwarren', ['Enter'], 'The Ember wakes', 'Nobody rules: the Overseer'],
   ['horde', ['b'], 'pilot off', 'first blood'],
 ];
-for (const [game, key, started, bot] of GAMES) {
+for (const [game, key, started, bot, botKey] of GAMES) {
   await send('Page.navigate', { url: `${base}?game=${game}` });
   check(await until('window.drawn && window.drawn.n > 30'), `${game}: the web host runs it and draws frames`);
   check(await js(`document.querySelector('a[aria-current]')?.search === '?game=${game}' && document.documentElement.scrollWidth <= innerWidth`), `${game}: selected and fits desktop`);
@@ -71,8 +72,11 @@ for (const [game, key, started, bot] of GAMES) {
   check(await js('window.drawn.boxes + window.drawn.rects > 50'), `${game}: a real picture (${drawn})`);
   if (key) {
     for (const k of key) { await press(k); await sleep(200); }
-    check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(started)}))`, 3000), `${game}: a key press starts it (${started})`);
-    await send('Page.reload'); // fresh page: now let the built-in player take over after three idle seconds
+    check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(started)}))`, 3000), `${game}: responds to input (${started})`);
+    if (botKey) {
+      await js('window.logs.length = 0');
+      await press(botKey);
+    } else await send('Page.reload'); // let the built-in player take over after three idle seconds
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
     if (game === 'wickwarren') {
       check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&
@@ -89,10 +93,10 @@ await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, devi
 await js("document.querySelector('button').click()");
 check(await js(`['lanterndelve','lanternmarch'].every(name =>
   [...document.links].some(a => a.href === 'https://bboxy450.github.io/' + name + '/'))`), 'original games link to their Play pages');
-check(await js(`document.querySelectorAll('nav a').length === 7 && [...document.links].every(a => {
+check(await js(`document.querySelectorAll('nav a').length === ${GAMES.length + 2} && [...document.links].every(a => {
   const r = a.getBoundingClientRect();
   return r.width && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
-})`), 'phone: seven visible game links');
+})`), 'phone: all game links visible');
 writeFileSync(join(root, 'target', 'web-menu.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 for (const [game] of GAMES) {
   await js(`document.querySelector('a[href="?game=${game}"]').click()`);
