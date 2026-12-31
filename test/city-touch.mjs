@@ -73,7 +73,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await send('Page.navigate', { url: new URL('?game=horde', base).href });
-  await until("document.querySelector('button')?.offsetHeight");
+  await until("document.querySelector('button')?.offsetHeight && typeof document.querySelector('button').onclick === 'function'");
   await touch('button');
   await until("document.querySelector('nav').offsetHeight");
   await touch('nav a[href="?game=wreck"]');
