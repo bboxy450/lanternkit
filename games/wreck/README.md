@@ -50,6 +50,8 @@ Use **6 Earth** for a tight strike on a support or **7 Air** for a wide shove.
 Towers fall when the remaining bonds can’t carry the load above a cut.
 Upper floors also tip when their weight moves beyond the surviving support bounds. Tall sections turn toward the cut under gravity. Their mass and impact speed set the crush radius. The simulation approximates each fall with one hinge and up to five impact events per section.
 
+A fallen tower breaks into panels and loose bricks. Harder falls produce smaller panels, and strong glue holds more of each wall together. Hit the rubble with Fire or cut through it with the Water rail. Mend returns the pieces to their original positions.
+
 Bricks are 20 cm voxels. Outer lots share a plan until hit, then keep individual bonds. Falling chunks collide with the fixed city and
 settled rubble. Two chunks in flight can pass through each other.
 

@@ -95,6 +95,7 @@ for (const [game, key, started, bot, botKey] of GAMES) {
       await sleep(1100);
       await send('Input.dispatchMouseEvent', {type:'mouseReleased', x, y, button:'left', clickCount:1});
       check(await until("window.logs.includes('wreck player fracture')", 4500), 'wreck: player fractures tower with pointer');
+      check(await until("window.logs.includes('wreck landing fracture')", 9000), 'wreck: fallen tower splits on impact');
       check(await until("window.logs.includes('wreck five casters')", 8000), 'wreck: five NPCs have cast');
       check(await until("window.logs.includes('wreck idle auto')", 12000), 'wreck: idle pilot takes over');
       await press('7');

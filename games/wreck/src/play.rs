@@ -216,10 +216,14 @@ impl Game {
             let before = self.w.loose;
             let start = self.w.hero;
             let breaks = self.w.player_breaks;
+            let crumbles = self.w.crumbles;
             let rails = self.w.rails.len();
             self.w.step(dir);
             if self.w.rails.len() > rails {
                 log("wreck rail");
+            }
+            if self.w.crumbles > crumbles {
+                log("wreck landing fracture");
             }
             if self.w.player_breaks != breaks {
                 log("wreck player fracture");

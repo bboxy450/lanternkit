@@ -80,6 +80,7 @@ pub struct World {
     pub spell: u8,
     pub player_hits: usize,
     pub player_breaks: usize,
+    pub crumbles: usize,
 
     pub tick: usize,
     pub recoil: V,
@@ -194,6 +195,7 @@ impl World {
 
             player_hits: 0,
             player_breaks: 0,
+            crumbles: 0,
             tick: 0,
             recoil: [0.; 3],
             pos,
@@ -255,7 +257,7 @@ impl World {
         }
     }
     fn impact(&mut self, p: V, orb: Orb) {
-        let previous = self.loose;
+        let previous = self.chunks.len();
         let e = react(&mut self.marks, p, orb.el, orb.radius, orb.power);
 
         self.waves.push(Wave {
@@ -300,7 +302,7 @@ impl World {
         }
         if orb.player {
             self.player_hits += 1;
-            if self.loose > previous {
+            if self.chunks.len() > previous {
                 self.player_breaks += 1;
             }
         }
@@ -403,6 +405,27 @@ impl World {
     fn explode(&mut self, p: V, r: f32, power: f32, force: f32, el: u8, name: &'static str) {
         self.cut(p, p, r, power, force, el, name)
     }
+    // Replace the parent in place so every child stays in its original Mend batch.
+    fn split(&mut self, index: usize, parts: Vec<Vec<usize>>, origin: V, r: f32, force: f32) {
+        if parts.len() < 2 {
+            return;
+        }
+        let parent = &self.chunks[index];
+        let children: Vec<_> = parts
+            .into_iter()
+            .map(|part| {
+                let mut c = parent.fragment(part, &self.pos);
+                c.impulse(origin, r, force);
+                c
+            })
+            .collect();
+        for start in &mut self.batches {
+            if *start > index {
+                *start += children.len() - 1;
+            }
+        }
+        self.chunks.splice(index..=index, children);
+    }
     fn cut(&mut self, p: V, end: V, r: f32, power: f32, force: f32, el: u8, name: &'static str) {
         let steps = (distance(p, end) / 2.).ceil() as usize;
         for k in 0..=steps {
@@ -412,11 +435,24 @@ impl World {
             );
         }
         self.wake();
-        for debris in &mut self.chunks {
-            debris.impulse(p, r * 1.4, force);
+        let before = self.graph.broken();
+        for k in (0..self.chunks.len()).rev() {
+            let c = &mut self.chunks[k];
+            let origin = crate::bonds::nearest(c.center(), p, end);
+            c.impulse(origin, r * 1.4, force);
+            if c.cells.len() < 2 || c.falling() || !c.in_range(origin, r) {
+                continue;
+            }
+            let parts = self.graph.fracture(&c.cells, |i, j, strength| {
+                let mid = c.point(std::array::from_fn(|a| {
+                    (self.pos[i][a] + self.pos[j][a]) * 0.5
+                }));
+                let d = distance(mid, crate::bonds::nearest(mid, p, end));
+                power * (1. - d / r) > strength * self.glue
+            });
+            self.split(k, parts, origin, r * 1.4, force);
         }
         let first = self.chunks.len();
-        let before = self.graph.broken();
         for group in self
             .graph
             .slice(grid(p), grid(end), r / CELL, power, self.glue)
@@ -519,7 +555,8 @@ impl World {
             }
         }
         let mut impacts = vec![];
-        for c in &mut self.chunks {
+        let mut landings = vec![];
+        for (k, c) in self.chunks.iter_mut().enumerate() {
             if !c.asleep && c.step(DT, |p| occupied(&self.map, p)) {
                 for &id in &c.cells {
                     if let Some(i) = index(grid(c.point(self.pos[id])).map(|v| v.round() as i32)) {
@@ -530,8 +567,35 @@ impl World {
                     }
                 }
             }
+            if c.landing > 0. {
+                landings.push((k, std::mem::take(&mut c.landing)));
+            }
             if let Some((q, speed)) = c.collision() {
                 impacts.push((q, c.cells.len(), speed));
+            }
+        }
+        for (k, speed) in landings.into_iter().rev() {
+            let c = &self.chunks[k];
+            let center = c.center();
+            // Faster, heavier falls shear smaller panels. Strong glue holds larger sections.
+            let energy = speed * speed * c.cells.len() as f32;
+            let pitch = (42. * self.glue.sqrt() / energy.powf(0.18))
+                .round()
+                .clamp(3., 8.) as i32;
+            let parts = self.graph.fracture(&c.cells, |i, j, strength| {
+                let panel =
+                    |id: usize| grid(self.pos[id]).map(|v| (v.round() as i32).div_euclid(pitch));
+                panel(i) != panel(j) || (strength < 0.2 && speed > 8. * self.glue)
+            });
+            if parts.len() > 1 {
+                self.crumbles += 1;
+                self.split(
+                    k,
+                    parts,
+                    [center[0], 0., center[2]],
+                    8.,
+                    (speed * 0.027).min(0.6),
+                );
             }
         }
         for (q, mass, speed) in impacts {
@@ -683,6 +747,64 @@ mod tests {
         assert_eq!(w.loose, 0);
         assert!(w.pos.iter().all(|&p| w.solid(p)));
         assert!(w.resting.is_empty());
+    }
+    #[test]
+    fn fallen_sections_crumble_and_can_be_shot_again() {
+        let mut w = World::new();
+        w.explode([-40.35, 0.6, -39.], 3.8, 1.6, 1.6, FIRE, "FIRE");
+        let tower = w
+            .chunks
+            .iter()
+            .max_by_key(|c| c.cells.len())
+            .unwrap()
+            .cells
+            .clone();
+        assert!(tower.len() > 500);
+        for _ in 0..360 {
+            w.step([0.; 3]);
+        }
+        let mut original = vec![false; w.pos.len()];
+        for &id in &tower {
+            original[id] = true;
+        }
+        let parts: Vec<_> = w.chunks.iter().filter(|c| original[c.cells[0]]).collect();
+        let biggest = parts.iter().max_by_key(|c| c.cells.len()).unwrap();
+        println!(
+            "{} bricks -> {} pieces, largest {}",
+            tower.len(),
+            parts.len(),
+            biggest.cells.len()
+        );
+        assert_eq!(
+            parts.iter().map(|c| c.cells.len()).sum::<usize>(),
+            tower.len()
+        );
+        assert!(w.crumbles > 0);
+        assert!(parts.len() > 8 && biggest.cells.len() < tower.len() / 2);
+        let id = biggest.cells[0];
+        let p = biggest.point(w.pos[id]);
+        let old = biggest.cells.len();
+        assert!(old > 1 && distance(p, w.pos[id]) > 0.5);
+        w.explode(p, 1.6, 1.6, 1., FIRE, "FIRE");
+        assert!(
+            w.chunks
+                .iter()
+                .find(|c| c.cells.contains(&id))
+                .unwrap()
+                .cells
+                .len()
+                < old
+        );
+        let mut owned = w.fixed.clone();
+        for c in &w.chunks {
+            for &i in &c.cells {
+                assert!(!owned[i]);
+                owned[i] = true;
+            }
+        }
+        assert!(owned.into_iter().all(|v| v));
+        while w.mend() {}
+        assert_eq!(w.loose, 0);
     }
     #[test]
     fn domino() {

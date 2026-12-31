@@ -42,3 +42,5 @@ Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).
 - Wild Wreck’s seven elemental marks and reactions are adapted from [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2), translated there from [Lanterndelve](https://github.com/bboxy450/lanterndelve). Wild Wreck applies them to terrain and force waves.
 
 - Wild Wreck’s district kits are inspired by [Tiny SF](https://www.reddit.com/r/aigamedev/comments/1ykfftq/i_made_a_tiny_living_version_of_san_francisco_for/). The terrain weapons are inspired by Liero’s variety. All geometry and weapon behavior here are original to Lanternkit or credited above.
+
+- Wild Wreck’s falling-panel fracture and repair logic originated in [Lanternkit](https://github.com/bboxy450/lanternkit/tree/main/games/wreck). Please retain the source notice when reusing it.

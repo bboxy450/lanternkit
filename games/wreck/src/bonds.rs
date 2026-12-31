@@ -17,16 +17,28 @@ pub struct Graph {
     pub failures: usize,
 }
 
+// Stone, timber, tile, glass, leaf, bark, light.
+fn strength(m: u8) -> f32 {
+    [0.40_f32, 0.35, 0.30, 0.18, 0.10, 0.32, 0.22]
+        .get(m as usize)
+        .copied()
+        .unwrap_or(0.40)
+}
+
+// Distance to a blast centre or the nearest point along a water rail.
+pub fn nearest(p: [f32; 3], a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    if a == b {
+        return a;
+    }
+    let v: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+    let t = ((0..3).map(|i| (p[i] - a[i]) * v[i]).sum::<f32>()
+        / v.iter().map(|n| n * n).sum::<f32>())
+    .clamp(0., 1.);
+    std::array::from_fn(|i| a[i] + v[i] * t)
+}
 impl Graph {
     /// Supply one material per occupied voxel.
     pub fn new(cells: &[([i32; 3], u8)]) -> Self {
-        // Stone, timber, tile, glass, leaf, bark, light.
-        let strength = |i: usize| {
-            [0.40_f32, 0.35, 0.30, 0.18, 0.10, 0.32, 0.22]
-                .get(cells[i].1 as usize)
-                .copied()
-                .unwrap_or(0.40)
-        };
         let index: HashMap<_, _> = cells
             .iter()
             .enumerate()
@@ -43,7 +55,7 @@ impl Graph {
                 bonds.push(Bond {
                     ends: [i, j],
                     midpoint,
-                    strength: strength(i).min(strength(j)),
+                    strength: strength(cells[i].1).min(strength(cells[j].1)),
                 });
             };
             let center = p.map(|x| x as f32);
@@ -89,6 +101,11 @@ impl Graph {
 
     // Rejoin only the recovered faces. Existing bonds retain their fatigue.
     pub fn rejoin(&mut self, plan: Self, returned: &[bool], fixed: &[bool]) {
+        for (i, &back) in returned.iter().enumerate() {
+            if back {
+                self.links[i].clear();
+            }
+        }
         for bond in plan.bonds {
             let [a, b] = bond.ends;
             if fixed[a] && fixed[b] && (returned[a] || returned[b]) {
@@ -101,6 +118,54 @@ impl Graph {
         }
     }
 
+    // Each loose component owns its remaining faces. Split only along failed ones.
+    pub fn fracture(
+        &mut self,
+        ids: &[usize],
+        mut fails: impl FnMut(usize, usize, f32) -> bool,
+    ) -> Vec<Vec<usize>> {
+        let mut cuts = vec![];
+        for &i in ids {
+            for &j in &self.links[i] {
+                if i < j
+                    && fails(
+                        i,
+                        j,
+                        strength(self.cells[i].1).min(strength(self.cells[j].1)),
+                    )
+                {
+                    cuts.push((i, j));
+                }
+            }
+        }
+        if cuts.is_empty() {
+            return vec![];
+        }
+        self.broken += cuts.len();
+        for (i, j) in cuts {
+            self.links[i].retain(|&k| k != j);
+            self.links[j].retain(|&k| k != i);
+        }
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let mut parts = vec![];
+        for &i in ids {
+            if !seen.insert(i) {
+                continue;
+            }
+            let mut part = vec![i];
+            let mut k = 0;
+            while k < part.len() {
+                for &j in &self.links[part[k]] {
+                    if seen.insert(j) {
+                        part.push(j);
+                    }
+                }
+                k += 1;
+            }
+            parts.push(part);
+        }
+        parts
+    }
     pub fn broken(&self) -> usize {
         self.broken
     }
@@ -173,23 +238,12 @@ impl Graph {
         power: f32,
         glue: f32,
     ) -> Vec<Vec<usize>> {
-        let v: [f32; 3] = std::array::from_fn(|i| end[i] - center[i]);
-        let length2 = v.iter().map(|n| n * n).sum::<f32>();
         if radius <= 0.0 || power <= 0.0 {
             return vec![];
         }
         let mut cuts = Vec::new();
         self.bonds.retain_mut(|bond| {
-            let t = if length2 > 0. {
-                ((0..3)
-                    .map(|i| (bond.midpoint[i] - center[i]) * v[i])
-                    .sum::<f32>()
-                    / length2)
-                    .clamp(0., 1.)
-            } else {
-                0.
-            };
-            let center: [f32; 3] = std::array::from_fn(|i| center[i] + v[i] * t);
+            let center = nearest(bond.midpoint, center, end);
             let d2: f32 = bond
                 .midpoint
                 .iter()
@@ -215,14 +269,14 @@ impl Graph {
         }
 
         // Only components touching a cut can have lost support.
-        let mut seen = vec![false; self.links.len()];
+        let mut seen = vec![0u8; self.links.len()];
         let mut detached = Vec::new();
         let mut pending = cuts;
         while let Some(start) = pending.pop() {
-            if seen[start] {
+            if seen[start] != 0 {
                 continue;
             }
-            seen[start] = true;
+            seen[start] = 1;
             let mut group = vec![start];
             let mut grounded = false;
             let mut cursor = 0;
@@ -231,8 +285,8 @@ impl Graph {
                 cursor += 1;
                 for &j in &self.links[i] {
                     grounded |= i == j;
-                    if !seen[j] {
-                        seen[j] = true;
+                    if seen[j] == 0 {
+                        seen[j] = 1;
                         group.push(j);
                     }
                 }
@@ -241,7 +295,7 @@ impl Graph {
                 // Preserve the upper storeys as one body until impact.
                 self.failures += 1;
                 for &i in &group {
-                    seen[i] = false;
+                    seen[i] = 0;
                 }
                 for &i in &group {
                     let [_, y, _] = self.cells[i].0;
@@ -270,14 +324,14 @@ impl Graph {
             }
             if !grounded {
                 for &i in &group {
-                    self.links[i] = Vec::new();
+                    seen[i] = 2;
                 }
                 detached.push(group);
             }
         }
-        // Retire intact internal bonds without counting them as fractures.
+        // Detached faces retain their adjacency but no longer receive fixed-world hits.
         self.bonds
-            .retain(|b| self.links[b.ends[0]].contains(&b.ends[1]));
+            .retain(|b| seen[b.ends[0]] != 2 && self.links[b.ends[0]].contains(&b.ends[1]));
         detached
     }
 }

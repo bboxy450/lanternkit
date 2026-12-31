@@ -41,7 +41,11 @@ macro_rules! ownership {
         bbt_yarn::protocol! {
         pub mod $module {
         state { fixed: bool = true; loose: bool = false; resting: bool = false; }
-        events { Detach; Mend; Settle; Wake; }
+        events { Detach; Mend; Settle; Wake; Split; }
+ on Split {
+ case fragment when loose => {set fixed = $bad; set resting = false; preserve loose;}
+ case anchored when !loose => {preserve fixed,loose,resting; ignore Disabled;}
+ }
         on Detach {
         case fracture when fixed => { set fixed = false; set loose = true; preserve resting; }
         case free when !fixed => {preserve fixed,loose,resting; ignore Disabled;}

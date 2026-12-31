@@ -11,6 +11,7 @@ pub struct Chunk {
     height: f32,
     hit: Option<[f32; 3]>,
     impacts: u8,
+    pub landing: f32,
     pivot: [f32; 3],
     center: [f32; 3],
     velocity: [f32; 3],
@@ -66,6 +67,7 @@ impl Chunk {
             height,
             hit: None,
             impacts: 0,
+            landing: 0.,
             asleep: cells.is_empty(),
             cells,
             pivot,
@@ -95,6 +97,37 @@ impl Chunk {
         }
     }
 
+    pub fn fragment(&self, ids: Vec<usize>, positions: &[[f32; 3]]) -> Self {
+        // Keep the original ids for Mend. Transfer the parent's pose about the new centroid.
+        let mut part = Self::new(ids, positions, self.pivot, 0.);
+        part.center = self.point(part.pivot);
+        part.angle = self.angle;
+        part.tilt = self.tilt;
+        part.fall = self.fall;
+        part.rate = 0.;
+        part.velocity = self.velocity;
+        part.spin = self.spin;
+        part.floor = HALF;
+        part.radius = HALF;
+        for &v in &part.corners {
+            let [x, y, z] = part.transform(v, part.angle.sin_cos());
+            part.floor = part.floor.max(part.center[1] - y);
+            part.radius = part
+                .radius
+                .max((x - part.center[0]).hypot(z - part.center[2]));
+        }
+        part
+    }
+    pub fn falling(&self) -> bool {
+        self.rate > 0.
+    }
+    pub fn in_range(&self, origin: [f32; 3], r: f32) -> bool {
+        let [x, y, z] = std::array::from_fn(|i| origin[i] - self.center[i]);
+        x.hypot(z).hypot(y) <= r + self.radius + self.height
+    }
+    pub fn center(&self) -> [f32; 3] {
+        self.center
+    }
     pub fn yaw(&self) -> f32 {
         self.angle
     }
@@ -174,11 +207,13 @@ impl Chunk {
                     self.rate *= 0.85;
                     return;
                 }
+                self.landing = self.height * self.rate;
                 self.rate = 0.;
                 break;
             }
         }
         if self.tilt >= std::f32::consts::FRAC_PI_2 || self.rate == 0. {
+            self.landing = self.landing.max(self.height * self.rate);
             self.rate = 0.;
             self.floor = self
                 .corners
@@ -241,6 +276,10 @@ impl Chunk {
                 }
             }
             if supported {
+                if self.cells.len() > 64 && self.velocity[1] < -4.5 {
+                    self.landing = -self.velocity[1];
+                    return false;
+                }
                 let drag = 1.0 - 12.0 * h;
                 self.velocity[0] *= drag;
                 self.velocity[2] *= drag;
