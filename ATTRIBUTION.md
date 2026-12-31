@@ -35,6 +35,6 @@ Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).
 - Model placement and lighting adapted from Lanterndelve 2. The autonomous hero is inspired by both games. The predictive dodge logic is original to Lanternkit.
 - The model export and verification scripts are adapted from Lanternkit's Tide, with upstream notices retained.
 
-- Wild Wreck uses [Rapier 2D](https://rapier.rs/) by Dimforge (Apache-2.0).
+- Wild Wreck’s original fracture mechanics are inspired by [Teardown’s shape connectivity](https://www.teardowngame.com/modding/api.html) and [Blast’s bond graph](https://docs.omniverse.nvidia.com/kit/docs/blast-sdk/latest/docs/api/extensions/ext_stress.html).
   Its verification scripts and model are adapted from Lanternkit Horde.
   The repository license governs reuse. Credit for independent inspiration is a request.

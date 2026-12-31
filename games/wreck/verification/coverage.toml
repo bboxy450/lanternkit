@@ -1,7 +1,7 @@
 [wreck]
 model = "examples/wreck_model.rs"
-controls = ["BrokenWreck","StuckWreck"]
-source = ["src/lib.rs","src/sim.rs","src/play.rs"]
-bounds = "One buffered smash, press and consumption parity. Duplicate presses coalesce. Rebuild cancels. Fixed step weakly fair while running."
-implementation_only = "Rigid bodies, timing, held keys, rendering and impact scoring use simulation and browser tests."
+controls = ["BrokenWreck","StuckWreck","DuplicateBrick"]
+source = ["src/lib.rs","src/sim.rs","src/play.rs","src/bonds.rs","src/flight.rs","src/rubble.rs","src/keep.rs","src/lodge.rs","src/grove.rs","src/beacon.rs","src/meadow.rs","src/mage.rs","src/sparks.rs","src/aim.rs"]
+bounds = "One buffered cast, press and consumption parity. Duplicate presses coalesce. Rebuild cancels. Fixed step weakly fair while running. One voxel has exactly one owner across fracture, repeated hits, sleep, wake and mend."
+implementation_only = "Bond thresholds, trajectory, chunk contacts, repair selection, timing, held keys, rendering and impact scoring use simulation and browser tests."
 witness = ["src/lib.rs","src/sim.rs"]

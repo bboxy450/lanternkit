@@ -60,7 +60,7 @@ const GAMES = [
   ['lanterndelve2', ['Enter', '1'], 'begin ember', 'begin '],
   ['lanternmarch2', ['Enter', '1'], 'begin', 'battle '],
   ['tidekin'],
-  ['wreck', [' '], 'wreck smash', 'wreck auto', 'p'],
+  ['wreck', [' '], 'wreck cast', 'wreck auto', 'p'],
   ['wickwarren', ['Enter'], 'The Ember wakes', 'Nobody rules: the Overseer'],
   ['horde', ['b'], 'pilot off', 'first blood'],
 ];
@@ -80,8 +80,21 @@ for (const [game, key, started, bot, botKey] of GAMES) {
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
     if (game === 'wreck') {
       check(await until("window.logs.includes('wreck collapse')", 10000), 'wreck: autoplay displaces structure');
+      await press('m');
+      check(await until("window.logs.includes('wreck bonded')"), 'wreck: reattach loose bricks');
+      await press('g');
+      check(await until("window.logs.includes('wreck glue')"), 'wreck: adjust glue strength');
       await press('r');
       check(await until("window.logs.includes('wreck rebuilt')"), 'wreck: rebuild after collapse');
+      await js('window.logs.length = 0');
+      const [x,y] = await js(`(() => {
+        const r = document.querySelector('canvas').getBoundingClientRect();
+        return [r.left + r.width / 2 + 1.95 * r.height / 22, r.top + r.height * 0.35];
+      })()`);
+      await send('Input.dispatchMouseEvent', {type:'mousePressed', x, y, button:'left', clickCount:1, buttons:1});
+      await sleep(1100);
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', x, y, button:'left', clickCount:1});
+      check(await until("window.logs.includes('wreck collapse')", 8000), 'wreck: charged pointer shot breaks castle');
     }
     if (game === 'wickwarren') {
       check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&

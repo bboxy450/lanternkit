@@ -7,8 +7,8 @@ macro_rules! wreck {
  bbt_yarn::protocol! {
  pub mod $module {
  state { pressed: bool = false; handled: bool = false; pending: bool = false; }
- events { Smash; Cancel; Step; }
- on Smash {
+ events { Cast; Cancel; Step; }
+ on Cast {
  case buffer when !pending => { set pressed = !pressed; set pending = true; preserve handled; }
  case busy when pending => { preserve pressed,handled,pending; ignore Disabled; }
  }
@@ -35,6 +35,37 @@ macro_rules! wreck {
 wreck!(Wreck,false,[#[fair(weak)]]);
 wreck!(BrokenWreck,true,[#[fair(weak)]]);
 wreck!(StuckWreck, false, []);
+// Project one voxel across separation, repeat hits, a mend and another blast.
+macro_rules! ownership {
+    ($module:ident,$bad:expr) => {
+        bbt_yarn::protocol! {
+        pub mod $module {
+        state { fixed: bool = true; loose: bool = false; resting: bool = false; }
+        events { Detach; Mend; Settle; Wake; }
+        on Detach {
+        case fracture when fixed => { set fixed = false; set loose = true; preserve resting; }
+        case free when !fixed => {preserve fixed,loose,resting; ignore Disabled;}
+        }
+        on Mend {
+        case repair when loose => {set fixed = true; set loose = $bad; set resting = false;}
+        case intact when !loose => {preserve fixed,loose,resting; ignore Disabled;}
+        }
+        on Settle {
+ case land when loose => { set resting = true; preserve fixed,loose; }
+ case still when !loose => {preserve fixed,loose,resting; ignore Disabled;}
+ }
+ on Wake {
+ case blast when resting => {set resting = false; preserve fixed,loose;}
+ case awake when !resting => {preserve fixed,loose,resting; ignore Disabled;}
+ }
+ #[invariant(id="WRECK-003")]
+        fn one_owner(){ (fixed != loose) && (!resting || loose) }
+        }
+        }
+    };
+}
+ownership!(Brick, false);
+ownership!(DuplicateBrick, true);
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
         .nth(1)
@@ -43,6 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut manifest = String::new();
     for (model, expected) in [
         (Wreck::model(), "pass"),
+        (Brick::model(), "pass"),
+        (DuplicateBrick::model(), "safety"),
         (BrokenWreck::model(), "safety"),
         (StuckWreck::model(), "liveness"),
     ] {

@@ -1,378 +1,338 @@
-// Wild Wreck • Keep this notice and credit Lanternkit on reuse.
-// https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
-use rapier2d::prelude::*;
+// Wild Wreck · Lanternkit https://github.com/bboxy450/lanternkit
+// Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 
-pub struct Part {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-    pub angle: f32,
-    pub kind: u8,
+use crate::{beacon, bonds::Graph, flight::Orb, grove, keep, lodge, rubble::Chunk};
+pub type V = [f32; 3];
+pub const DT: f32 = 1. / 60.;
+pub const CELL: f32 = 0.2;
+pub const CASTLE: V = [-2., 1.4, -4.5];
+pub const OAK: V = [-4., 1., 3.];
+pub const TARGETS: [V; 7] = [
+    CASTLE,
+    OAK,
+    [2., 1., -5.],
+    [-8., 1., 0.],
+    [8., 1., -2.],
+    [6., 1., 6.],
+    [0., 2., -8.],
+];
+
+fn grid([x, y, z]: V) -> V {
+    [x * 5., y * 5. - 0.5, z * 5.]
+}
+fn index([x, y, z]: [i32; 3]) -> Option<usize> {
+    if x.abs() < 100 && z.abs() < 100 && (0..40).contains(&y) {
+        Some(((x + 100) * 200 + z + 100) as usize * 40 + y as usize)
+    } else {
+        None
+    }
+}
+fn occupied(map: &[u8], p: V) -> bool {
+    index(grid(p).map(|x| x.round() as i32)).is_some_and(|i| map[i] != 0)
 }
 
-struct Piece {
-    body: RigidBodyHandle,
-    start: Vector,
-    w: f32,
-    h: f32,
-    kind: u8,
-    displaced: bool,
+pub struct World {
+    pub pos: Vec<V>,
+    pub paint: Vec<(u8, u32)>,
+    pub fixed: Vec<bool>,
+    pub graph: Graph,
+    map: Vec<u8>,
+    resting: Vec<usize>,
+    batches: Vec<usize>,
+    pub chunks: Vec<Chunk>,
+    pub orbs: Vec<Orb>,
+    pub blasts: Vec<(V, f32, f32, usize)>,
+    pub hero: V,
+    pub velocity: V,
+    pub yaw: f32,
+    pub stride: f32,
+    pub loose: usize,
+    pub glue: f32,
 }
-
-pub struct Sim {
-    pub x: f32,
-    pub y: f32,
-    pub damage: u32,
-    world: PhysicsWorld,
-    pieces: Vec<Piece>,
-    runner: RigidBodyHandle,
-    stride: f32,
-    cooldown: u8,
-    stuck: u8,
-}
-
-impl Sim {
+impl World {
     pub fn new() -> Self {
-        let mut world = PhysicsWorld::new();
-        world.gravity = Vector::ZERO;
-        world.integration_parameters.dt = 1. / 60.;
-        world.integration_parameters.num_solver_iterations = 8;
-        for (x, y, w, h) in [
-            (32., -1., 68., 2.),
-            (-1., 12., 2., 24.),
-            (65., 12., 2., 24.),
-            (32., 25., 68., 2.),
-        ] {
-            world
-                .colliders
-                .insert(ColliderBuilder::cuboid(w / 2., h / 2.).translation(Vector::new(x, y)));
-        }
-        let (runner, _) = world.insert(
-            RigidBodyBuilder::dynamic()
-                .translation(Vector::new(4., 1.))
-                .ccd_enabled(true),
-            ColliderBuilder::capsule_y(0.55, 0.45)
-                .mass(6.)
-                .friction(0.1),
-        );
-        let mut sim = Self {
-            x: 4.,
-            y: 1.,
-            damage: 0,
-            world,
-            pieces: vec![],
-            runner,
-            stride: 0.,
-            cooldown: 0,
-            stuck: 0,
-        };
-        // Left edge, bays, wall courses and main material.
-        for (left, bays, rows, kind) in [
-            (9., 4, 3, 0),
-            (18., 3, 5, 3),
-            (26., 5, 4, 1),
-            (37., 4, 6, 0),
-            (46., 3, 3, 1),
-            (54., 4, 5, 3),
-        ] {
-            sim.house(left, bays, rows, kind);
-        }
-        // Build contact islands before the stacks take their weight.
-        sim.world.step();
-        sim.world.gravity.y = -24.;
-        sim
-    }
-
-    fn piece(&mut self, x: f32, y: f32, w: f32, h: f32, kind: u8) -> RigidBodyHandle {
-        let start = Vector::new(x, y);
-        let (body, _) = self.world.insert(
-            RigidBodyBuilder::dynamic()
-                .translation(start)
-                .angular_damping(0.4)
-                .ccd_enabled(true),
-            ColliderBuilder::cuboid(w / 2., h / 2.)
-                .density([1., 0.55, 0.7, 1.5, 0.3][kind as usize])
-                .friction(0.65),
-        );
-        self.pieces.push(Piece {
-            body,
-            start,
-            w,
-            h,
-            kind,
-            displaced: false,
-        });
-        body
-    }
-
-    fn house(&mut self, left: f32, bays: usize, rows: usize, kind: u8) {
-        let width = bays as f32 * 1.5;
-        let mid = left + width / 2.;
-        let top = rows as f32;
-        let beam = self.piece(mid, top + 0.25, width, 0.5, 1);
-        for col in 0..bays {
-            let x = left + 1.5 * col as f32 + 0.75;
-            let end = col == 0 || col + 1 == bays;
-            for row in 0..rows {
-                if col == 1 && row < 2 {
-                    continue;
-                }
-                // Span the door and its two piers with one supported lintel.
-                if row == 2 && (col == 0 || col == 2) {
-                    continue;
-                }
-                let material = if row == 0 {
-                    3
-                } else if !end && row % 3 == 1 {
-                    4
-                } else {
-                    kind
-                };
-                let block = if col == 1 && row == 2 {
-                    self.piece(x, 2.5, 4.5, 1., 1)
-                } else {
-                    self.piece(x, row as f32 + 0.5, 1.5, 1., material)
-                };
-                if (end || (rows == 3 && col == 1)) && row + 1 == rows {
-                    let joint = FixedJointBuilder::new()
-                        .local_anchor1(Vector::new(x - mid, -0.25))
-                        .local_anchor2(Vector::new(0., 0.5))
-                        .contacts_enabled(false);
-                    self.world.impulse_joints.insert(beam, block, joint, false);
-                }
-            }
-        }
-        for tier in 0..bays {
-            let n = bays - tier;
-            for i in 0..n {
-                let x = mid + (i as f32 - (n - 1) as f32 / 2.) * 1.5;
-                self.piece(x, top + 0.8 + tier as f32 * 0.6, 1.5, 0.6, 2);
-            }
-        }
-    }
-
-    pub fn tick(&mut self, dir: f32, jump: bool, smash: bool) {
-        let dir = dir.clamp(-1., 1.);
-        let foot = self.world.bodies[self.runner].colliders()[0];
-        let grounded = self.world.contact_pairs_with(foot).any(|p| {
-            let up = if p.collider1 == foot { -1. } else { 1. };
-            p.manifolds()
-                .iter()
-                .any(|m| m.data.normal.y * up > 0.45 && !m.data.solver_contacts.is_empty())
-        });
-        let player = &mut self.world.bodies[self.runner];
-        // A damped balance spring lets the capsule recoil and right itself after impact.
-        let lean = -0.24 * dir + self.stride.sin() * 0.11 * dir.abs();
-        let error = lean - player.rotation().angle();
-        player.set_angvel(
-            (player.angvel() * 0.82 + error.sin() * 3.6).clamp(-9., 9.),
-            true,
-        );
-        let mut v = player.linvel();
-        v.x += (dir * 8. - v.x).clamp(-1., 1.);
-        if jump && (grounded || self.y <= 1.01) && v.y <= 1. {
-            v.y = 12.;
-        }
-        self.cooldown = self.cooldown.saturating_sub(1);
-        if smash && self.cooldown == 0 {
-            self.cooldown = 20;
-            v.x = dir * 15.;
-            let center = player.translation() + Vector::new(dir * 0.65, 0.);
-            for piece in &self.pieces {
-                let body = &mut self.world.bodies[piece.body];
-                let delta = body.translation() - center;
-                let reach = 1. - delta.length() / 2.7;
-                if reach > 0. {
-                    body.apply_impulse((delta + Vector::new(dir, 1.5)) * reach * 10., true);
-                }
-            }
-        }
-        self.world.bodies[self.runner].set_linvel(v, true);
-        self.world.step();
-        let broken: Vec<_> = self
-            .world
-            .impulse_joints()
-            .filter(|(_, j)| j.impulses[0].abs() + j.impulses[1].abs() > 1.5)
-            .map(|(id, _)| id)
-            .collect();
-        for id in broken {
-            self.world.remove_impulse_joint(id);
-        }
-        for piece in &mut self.pieces {
-            let body = &self.world.bodies[piece.body];
-            if !piece.displaced && (body.translation() - piece.start).length() > 0.5 {
-                piece.displaced = true;
-                self.damage += 1;
-            }
-        }
-        let player = &mut self.world.bodies[self.runner];
-        let dx = player.translation().x - self.x;
-        self.stride += dx * 2.4;
-        self.stuck = if dir.abs() > 0.5 && dx * dir < 0.01 && (0.6..63.4).contains(&self.x) {
-            self.stuck + 1
-        } else {
-            0
-        };
-        if self.stuck >= 55 {
-            // Vault over a jam, still colliding with everything overhead.
-            player.apply_impulse(Vector::new(0., 150.), true);
-            self.stuck = 0;
-        }
-        self.x = player.translation().x;
-        self.y = player.translation().y;
-    }
-
-    pub fn shockwave(&self) -> Option<f32> {
-        (self.cooldown > 8).then(|| (20 - self.cooldown) as f32 / 12.)
-    }
-
-    pub fn parts(&self) -> Vec<Part> {
-        let mut parts = Vec::with_capacity(self.pieces.len() + 6);
-        for p in &self.pieces {
-            let b = &self.world.bodies[p.body];
-            parts.push(Part {
-                x: b.translation().x,
-                y: b.translation().y,
-                w: p.w,
-                h: p.h,
-                angle: b.rotation().angle(),
-                kind: p.kind,
+        let mut cells = Vec::new();
+        let mut paint = Vec::new();
+        let mut map = vec![0; 200 * 200 * 40];
+        let mut add = |x: i32, z: i32, build: &dyn Fn(&mut dyn FnMut([i32; 3], u8, u32))| {
+            build(&mut |[i, j, k], m, c| {
+                let p = [x + i, j, z + k];
+                let id = index(p).unwrap();
+                assert!(map[id] == 0, "overlap {p:?}");
+                map[id] = 1;
+                cells.push((p, m));
+                paint.push((m, c));
             });
+        };
+        add(0, -40, &|f| keep::build(f));
+        add(-40, 0, &|f| lodge::build(f));
+        add(40, -10, &|f| beacon::build(f));
+        add(39, 39, &|f| lodge::build(f));
+        for (n, (x, z)) in [
+            (-20, 15),
+            (-38, -28),
+            (32, -36),
+            (55, -27),
+            (-54, 21),
+            (-22, 48),
+            (12, 57),
+            (60, 13),
+            (-60, -13),
+            (15, -66),
+            (34, -61),
+            (-26, -63),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            add(x, z, &|f| grove::build(n as u32 + 11, f));
         }
-        let v = self.world.bodies[self.runner].linvel();
-        let swing = self.stride.sin() * v.x.abs().min(8.) * 0.1;
-        let lean = self.world.bodies[self.runner].rotation().angle();
-        for side in [-1., 1.] {
-            for (offset, level, angle) in [(0.15, -0.63, swing), (0.41, 0.08, -swing)] {
-                parts.push(Part {
-                    x: self.x + side * (offset + angle * 0.26),
-                    y: self.y + level,
-                    w: 0.23,
-                    h: 0.72,
-                    angle: side * angle,
-                    kind: 7,
-                });
+        let pos = cells
+            .iter()
+            .map(|&([x, y, z], _)| [x as f32 * CELL, (y as f32 + 0.5) * CELL, z as f32 * CELL])
+            .collect();
+        Self {
+            pos,
+            paint,
+            fixed: vec![true; cells.len()],
+            graph: Graph::new(&cells),
+            map,
+            resting: vec![],
+            batches: vec![],
+            chunks: vec![],
+            orbs: vec![],
+            blasts: vec![],
+            hero: [0.; 3],
+            velocity: [0.; 3],
+            yaw: 3.4,
+            stride: 0.,
+            loose: 0,
+            glue: 1.,
+        }
+    }
+    pub fn solid(&self, p: V) -> bool {
+        occupied(&self.map, p)
+    }
+    pub fn cast(&mut self, target: V, charge: f32) {
+        let [x, _, z] = self.hero;
+        self.yaw = (target[0] - x).atan2(target[2] - z);
+        self.orbs.push(Orb::new([x, 1.35, z], target, charge));
+    }
+    // The same voxel grid catches falling bricks on settled debris. Invalidate
+    // the sparse list whenever a blast or repair changes their supports.
+    fn wake(&mut self) {
+        for i in self.resting.drain(..) {
+            self.map[i] = 0;
+        }
+        for c in &mut self.chunks {
+            c.asleep = false;
+        }
+    }
+    fn explode(&mut self, p: V, r: f32, power: f32) {
+        self.wake();
+        for debris in &mut self.chunks {
+            debris.impulse(p, r, power);
+        }
+        let first = self.chunks.len();
+        let before = self.graph.broken();
+        for group in self.graph.blast(grid(p), r / CELL, power, self.glue) {
+            for &id in &group {
+                self.fixed[id] = false;
+                self.map[index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap()] = 0;
+            }
+            self.loose += group.len();
+            self.chunks.push(Chunk::new(group, &self.pos, p, power));
+        }
+        if first < self.chunks.len() {
+            self.batches.push(first);
+        }
+        self.blasts.push((p, r, 0., self.graph.broken() - before));
+    }
+    pub fn mend(&mut self) -> bool {
+        let Some(&first) = self.batches.last() else {
+            return false;
+        };
+        // Keep the doorway open if the mage is standing in it.
+        if self.chunks[first..]
+            .iter()
+            .flat_map(|c| &c.cells)
+            .any(|&id| {
+                let [x, y, z] = self.pos[id];
+                y < 1.6 && (x - self.hero[0]).hypot(z - self.hero[2]) < 0.48
+            })
+        {
+            return false;
+        }
+        self.wake();
+        self.batches.pop();
+        let mut returned = vec![false; self.pos.len()];
+        for c in self.chunks.drain(first..) {
+            for id in c.cells {
+                self.fixed[id] = true;
+                returned[id] = true;
+                self.loose -= 1;
+                self.map[index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap()] = 1;
             }
         }
-        parts.push(Part {
-            x: self.x,
-            y: self.y + 0.06,
-            w: 0.66,
-            h: 0.86,
-            angle: lean,
-            kind: 5,
+        let cells: Vec<_> = self
+            .pos
+            .iter()
+            .enumerate()
+            .map(|(id, &p)| (grid(p).map(|x| x.round() as i32), self.paint[id].0))
+            .collect();
+        self.graph
+            .rejoin(Graph::new(&cells), &returned, &self.fixed);
+        self.blasts.clear();
+        true
+    }
+    pub fn step(&mut self, dir: V) {
+        for a in [0, 2] {
+            self.velocity[a] += (dir[a] * 5. - self.velocity[a]) * 0.22;
+            let mut next = self.hero;
+            next[a] = (next[a] + self.velocity[a] * DT).clamp(-13., 13.);
+            let [x, _, z] = next;
+            if ![-0.22, 0.22].iter().any(|dx| {
+                [-0.22, 0.22].iter().any(|dz| {
+                    [0.15, 0.55, 0.95, 1.35].iter().any(|&y| {
+                        index(grid([x + dx, y, z + dz]).map(|v| v.round() as i32))
+                            .is_some_and(|i| self.map[i] == 1 || self.map[i] == 2 && y > 0.4)
+                    })
+                })
+            }) {
+                self.hero = next;
+            } else {
+                self.velocity[a] = 0.;
+            }
+        }
+        let [x, _, z] = self.velocity;
+        self.stride += x.hypot(z) * DT * 3.;
+        if x.hypot(z) > 0.2 {
+            self.yaw = x.atan2(z);
+        }
+        self.blasts.retain_mut(|b| {
+            b.2 += DT;
+            b.2 < 1.2
         });
-        parts.push(Part {
-            x: self.x - lean * 0.6,
-            y: self.y + 0.73,
-            w: 0.55,
-            h: 0.54,
-            angle: lean,
-            kind: 6,
-        });
-        parts
+        for i in (0..self.orbs.len()).rev() {
+            if let Some(p) = self.orbs[i].step(DT, |p| occupied(&self.map, p)) {
+                let orb = self.orbs.swap_remove(i);
+                self.explode(p, orb.radius, orb.power);
+            }
+        }
+        for c in &mut self.chunks {
+            if !c.asleep && c.step(DT, |p| occupied(&self.map, p)) {
+                for &id in &c.cells {
+                    if let Some(i) = index(grid(c.point(self.pos[id])).map(|v| v.round() as i32)) {
+                        if self.map[i] == 0 {
+                            self.map[i] = 2;
+                            self.resting.push(i);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn village_sleeps_until_hit() {
-        let mut s = Sim::new();
-        assert_eq!(s.x, 4.);
-        for p in s.parts().iter().filter(|p| p.kind < 5) {
-            assert!(p.x - p.w / 2. >= 9. && p.y + p.h / 2. <= 10.);
-        }
+    fn village() {
+        let mut w = World::new();
+        println!("{} bricks", w.pos.len());
+        assert!(w.pos.len() > 10000);
         for _ in 0..300 {
-            s.tick(0., false, false);
-            for p in &s.pieces {
-                let pos = s.world.bodies[p.body].translation();
-                assert!((pos - p.start).length() < 0.15, "{:?} {:?}", p.start, pos);
+            w.step([0.; 3]);
+        }
+        assert_eq!(w.loose, 0);
+        for t in [CASTLE, OAK] {
+            let last = w.loose;
+            w.cast(t, 0.65);
+            for _ in 0..75 {
+                w.step([0.; 3]);
+            }
+            assert!(w.loose > last + 10, "{t:?} {}", w.loose);
+        }
+        assert_eq!(
+            w.fixed.iter().filter(|&&f| !f).count(),
+            w.chunks.iter().map(|c| c.cells.len()).sum::<usize>()
+        );
+    }
+    #[test]
+    fn repair_and_refracture() {
+        let mut w = World::new();
+        for t in [CASTLE, OAK] {
+            w.cast(t, 1.);
+            for _ in 0..60 {
+                w.step([0.; 3]);
             }
         }
-        assert_eq!(s.damage, 0);
-        assert_eq!(s.world.impulse_joints().count(), 11);
-        assert!(
-            s.pieces
-                .iter()
-                .all(|p| s.world.bodies[p.body].is_sleeping())
-        );
-        assert!((s.y - 1.).abs() < 0.02);
-    }
-
-    #[test]
-    fn impact_breaks_beam_and_drops_distant_roof() {
-        let mut s = Sim::new();
-        let joints = s.world.impulse_joints().count();
+        let n = w.loose;
+        assert!(w.mend() && w.loose < n && w.loose > 0);
+        assert!(w.mend() && w.loose == 0 && w.chunks.is_empty());
+        assert!(!w.mend());
+        w.cast(OAK, 1.);
         for _ in 0..60 {
-            s.tick(1., false, true);
+            w.step([0.; 3]);
+        }
+        assert!(w.loose > 20);
+    }
+    #[test]
+    fn rubble_stacks_and_wakes() {
+        let mut w = World::new();
+        let p = w.pos.len();
+        w.pos.extend([[0., 0.1, 3.], [0., 3., 3.]]);
+        for i in p..p + 2 {
+            w.chunks.push(Chunk::new(vec![i], &w.pos, [0.; 3], 0.));
         }
         for _ in 0..180 {
-            s.tick(0., false, false);
+            w.step([0.; 3]);
         }
-        assert!(s.world.impulse_joints().count() < joints);
-        assert!(s.damage >= 5);
-        assert!(s.pieces.iter().any(|p| p.kind == 2
-            && p.start.y > 5.
-            && p.start.x >= 12.
-            && p.start.x < 15.
-            && p.displaced));
+        let y = w.chunks[1].point(w.pos[p + 1])[1];
+        assert!((y - 0.3).abs() < 0.02, "{y}");
+        w.explode([0., 0., 3.], 1., 1.);
+        w.step([0.; 3]);
+        assert!(w.chunks[1].point(w.pos[p + 1])[1] > y);
     }
-
     #[test]
-    fn runner_leans_and_rights_itself() {
-        let mut s = Sim::new();
-        for _ in 0..15 {
-            s.tick(1., false, false);
-        }
-        assert!(s.world.bodies[s.runner].rotation().angle().abs() > 0.05);
-        for _ in 0..150 {
-            s.tick(0., false, false);
-        }
-        assert!(s.world.bodies[s.runner].rotation().angle().abs() < 0.05);
-    }
-
-    #[test]
-    fn runner_jumps_and_recovers_under_load() {
-        let mut s = Sim::new();
-        for _ in 0..15 {
-            s.tick(1., true, false);
-        }
-        assert!(s.y > 3.);
-        s.world
-            .colliders
-            .insert(ColliderBuilder::cuboid(0.5, 5.).translation(Vector::new(7., 5.)));
-        for _ in 0..140 {
-            let y = s.y;
-            s.tick(1., false, false);
-            assert!((s.y - y).abs() < 0.75, "recovery teleported");
-        }
-        assert!(s.x > 7.5);
-    }
-
-    #[test]
-    fn sustained_smashing_stays_finite_and_bounded() {
-        let mut s = Sim::new();
-        let mut far: f32 = 0.;
-        for i in 0..900 {
-            let before = s.damage;
-            s.tick(if i < 550 { 1. } else { -1. }, i % 85 < 20, true);
-            far = far.max(s.x);
-            assert!(s.damage >= before && s.damage <= s.pieces.len() as u32);
-            for p in s.parts() {
-                assert!(
-                    (-0.3..64.3).contains(&p.x) && (0.0..24.).contains(&p.y) && p.angle.is_finite(),
-                    "{} {} {} {}",
-                    i,
-                    p.kind,
-                    p.x,
-                    p.y
-                );
+    fn sustained_fire_and_recovery() {
+        let mut w = World::new();
+        for target in TARGETS.into_iter().cycle().take(14) {
+            w.cast(target, 1.);
+            for _ in 0..72 {
+                w.step([0.; 3]);
+            }
+            for c in &w.chunks {
+                for &id in &c.cells {
+                    assert!(c.point(w.pos[id]).into_iter().all(f32::is_finite));
+                }
             }
         }
-        assert!(far > 50. && s.x < far - 10., "{far} {}", s.x);
+        assert!(w.loose > 2200);
+        while w.mend() {}
+        assert_eq!(w.loose, 0);
+        assert!(w.pos.iter().all(|&p| w.solid(p)));
+        assert!(w.resting.is_empty());
+    }
+    #[test]
+    fn real_facade() {
+        let count = |charge, glue| {
+            let mut w = World::new();
+            w.glue = glue;
+            w.cast(CASTLE, charge);
+            for _ in 0..40 {
+                w.step([0.; 3]);
+            }
+            println!(
+                "charge {charge} glue {glue} broken {} loose {}",
+                w.graph.broken(),
+                w.loose
+            );
+            w.graph.broken()
+        };
+        let light = count(0., 1.);
+        assert!(light > 0);
+        assert!(count(1., 1.) > light);
+        assert!(count(0., 2.4) < light);
     }
 }
