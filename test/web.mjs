@@ -78,6 +78,11 @@ for (const [game, key, started, bot, botKey] of GAMES) {
       await press(botKey);
     } else await send('Page.reload'); // let the built-in player take over after three idle seconds
     check(await until(`window.logs.some((l) => l.startsWith(${JSON.stringify(bot)}))`, 20000), `${game}: the built-in player plays (${bot})`);
+    if (game === 'wreck') {
+      check(await until("window.logs.includes('wreck collapse')", 10000), 'wreck: autoplay displaces structure');
+      await press('r');
+      check(await until("window.logs.includes('wreck rebuilt')"), 'wreck: rebuild after collapse');
+    }
     if (game === 'wickwarren') {
       check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&
         window.logs.some(l => l.includes('furnishes a nest')) &&

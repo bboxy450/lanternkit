@@ -34,3 +34,7 @@ Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).
 - Voxel models in `games/horde/src/art.rs` copied from [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2), generated from [Lanterndelve](https://github.com/bboxy450/lanterndelve). See [the original MIT notice](games/horde/LICENSE-Lanterndelve.txt).
 - Model placement and lighting adapted from Lanterndelve 2. The autonomous hero is inspired by both games. The predictive dodge logic is original to Lanternkit.
 - The model export and verification scripts are adapted from Lanternkit's Tide, with upstream notices retained.
+
+- Wild Wreck uses [Rapier 2D](https://rapier.rs/) by Dimforge (Apache-2.0).
+  Its verification scripts and model are adapted from Lanternkit Horde.
+  The repository license governs reuse. Credit for independent inspiration is a request.

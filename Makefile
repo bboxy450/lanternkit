@@ -24,6 +24,7 @@ shot: cart
 	cargo run --release -- shot $(WASM) target/shot.png 600 960x600
 
 test: shot
+	$(MAKE) -C games/wreck test
 	$(MAKE) -C games/horde test
 	cargo test --release --test swap
 
