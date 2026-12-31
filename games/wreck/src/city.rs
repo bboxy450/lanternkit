@@ -61,6 +61,8 @@ pub fn tower(n: usize, mut put: impl FnMut([i32; 3], u8, u32)) {
                     (0, wall)
                 } else if bay == 0 && (d == 7 || x == 0 && d < 7 || z == 0 && d < 7) {
                     (0, band)
+                } else if y == height && d < 7 {
+                    (2, wall)
                 } else if d == 7 && y > 7 {
                     let on = (y / 6 * 13
                         + ((if x.abs() == 7 { z } else { x }) + 8) / 3 * 17
@@ -82,20 +84,65 @@ pub fn tower(n: usize, mut put: impl FnMut([i32; 3], u8, u32)) {
             }
         }
     }
-    for y in 1..=3 {
-        for i in -3i32..=3 {
-            for j in -3i32..=3 {
-                if i.abs().max(j.abs()) == 3 || i == 0 && j == 0 {
-                    put([i, height + y, j], 0, band);
-                }
+    // Solid tile courses rise from the deck. Trace each stepped profile
+    // by its distance from a peak, ridge, pair of peaks or offset terrace.
+    let peak = 5 + (n / 8) as i32;
+    for z in -6i32..=6 {
+        for x in -6i32..=6 {
+            let (a, b) = (x.abs(), z.abs());
+            let setback = match n % 8 {
+                0 => a.max(b),
+                1 => (a + b + 1) / 2,
+                2 => a.max(2 * (b - 3).max(0)),
+                3 => b.max(2 * (a - 3).max(0)),
+                4 => (a - 3).abs() + b,
+                5 => (b - 3).abs() + a,
+                6 => (x + 3).abs().max(b),
+                _ => (z - 3).abs().max(a),
+            };
+            let top = peak - 2 * setback;
+            for y in 1..=top {
+                let (m, c) = if y == peak {
+                    (6, light)
+                } else if y == top {
+                    (2, band)
+                } else {
+                    (2, wall)
+                };
+                put([x, height + y, z], m, c);
             }
         }
     }
-    for y in 4..=9 {
-        put(
-            [0, height + y, 0],
-            if y == 9 { 6 } else { 1 },
-            if y == 9 { 0xff4938 } else { 0x77839a },
-        );
+}
+
+#[test]
+fn solid_roofs_support_distinct_stepped_crowns() {
+    use std::collections::HashSet;
+    let mut profiles = HashSet::new();
+    for (n, &(_, _, stories)) in BLOCKS.iter().enumerate() {
+        let deck = stories as i32 * 6 + 2;
+        let mut roof = HashSet::new();
+        let mut profile = [[0; 15]; 2];
+        tower(n, |[x, y, z], _, _| {
+            assert!((0..88).contains(&y));
+            if y >= deck {
+                assert!(x.abs().max(z.abs()) <= 7);
+                assert!(roof.insert([x, y - deck, z]));
+                for (view, axis) in profile.iter_mut().zip([x, z]) {
+                    let top = &mut view[(axis + 7) as usize];
+                    *top = (*top).max(y - deck);
+                }
+            }
+        });
+        for x in -7..=7 {
+            for z in -7..=7 {
+                assert!(roof.contains(&[x, 0, z]), "open deck on tower {n}");
+            }
+        }
+        for &[x, y, z] in &roof {
+            assert!(y == 0 || roof.contains(&[x, y - 1, z]), "gap on tower {n}");
+        }
+        assert!(profile.iter().flatten().collect::<HashSet<_>>().len() >= 3);
+        assert!(profiles.insert(profile), "repeated skyline on tower {n}");
     }
 }

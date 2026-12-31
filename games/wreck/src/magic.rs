@@ -121,6 +121,52 @@ pub fn react(marks: &mut Vec<Mark>, pos: V, el: u8, r: f32, power: f32) -> Effec
     }
     e
 }
+pub fn hint(el: u8) -> &'static str {
+    match el {
+        FIRE => "2 WATER 1 FIRE STEAM",
+        WATER => "1 FIRE 2 WATER SCALD",
+        OIL => "3 OIL 1 FIRE EXPLOSION",
+        FROST => "2 WATER 4 FROST FREEZE",
+        STORM => "2 WATER 5 STORM CONDUCT",
+        EARTH => "2 WATER 4 FROST 6 EARTH SHATTER",
+        AIR => "2 WATER 4 FROST 7 AIR SHATTER",
+        _ => "",
+    }
+}
+
+#[test]
+fn hints_match_reactions() {
+    for el in 0..ELEMENTS.len() as u8 {
+        let text = hint(el);
+        assert!(text.len() <= 35);
+        let (casts, result) = text.rsplit_once(' ').unwrap();
+        let mut marks = vec![];
+        let mut words = casts.split_whitespace();
+        let mut selected = false;
+        let mut outcome = "";
+        while let Some(key) = words.next() {
+            let spell = key.parse::<u8>().unwrap() - 1;
+            assert_eq!(words.next().unwrap(), ELEMENTS[spell as usize].0);
+            selected |= spell == el;
+            outcome = react(&mut marks, [0.; 3], spell, 3., 1.).name;
+        }
+        assert!(selected, "{text}");
+        assert_eq!(outcome, result, "{text}");
+    }
+}
+
+#[test]
+fn marks_are_local_and_consumed_once() {
+    let mut marks = vec![];
+    let mut hit = |x, el| react(&mut marks, [x, 0., 0.], el, 3., 1.).name;
+    hit(0., OIL);
+    hit(2.6, WATER);
+    assert_eq!(hit(-2.5, FIRE), "EXPLOSION");
+    assert_eq!(hit(-2.5, FIRE), "FIRE");
+    assert_eq!(hit(2.6, STORM), "CONDUCT");
+    assert_eq!(hit(2.6, STORM), "STORM");
+}
+
 #[test]
 fn reactions() {
     for (first, next, name) in [

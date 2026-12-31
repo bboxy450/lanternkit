@@ -66,6 +66,37 @@ macro_rules! ownership {
 }
 ownership!(Brick, false);
 ownership!(DuplicateBrick, true);
+// Game::frame: active input wins even on a P edge. Expire spans five quiet seconds.
+macro_rules! pilot {
+    ($module:ident,$bad:expr) => {
+        bbt_yarn::protocol! {
+            pub mod $module {
+                state { auto: bool = false; player: bool = false; expired: bool = false; }
+                events { Input; ToggleP; Expire; }
+                on Input {
+                    case take_over when true => {
+                        set auto = auto && $bad; set player = true; set expired = false;
+                    }
+                }
+                on ToggleP {
+                    case toggle when true => {
+                        set auto = !auto; set player = false; set expired = false;
+                    }
+                }
+                on Expire {
+                    case resume when true => {
+                        set auto = true; set player = false; set expired = true;
+                    }
+                }
+                #[invariant(id="WRECK-004")]
+                fn control_owner(){ (!player || !auto) && (!expired || auto) }
+            }
+        }
+    };
+}
+pilot!(IdlePilot, false);
+pilot!(StolenControls, true);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
         .nth(1)
@@ -75,6 +106,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (model, expected) in [
         (Wreck::model(), "pass"),
         (Brick::model(), "pass"),
+        (IdlePilot::model(), "pass"),
+        (StolenControls::model(), "safety"),
         (DuplicateBrick::model(), "safety"),
         (BrokenWreck::model(), "safety"),
         (StuckWreck::model(), "liveness"),

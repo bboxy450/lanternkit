@@ -89,12 +89,17 @@ for (const [game, key, started, bot, botKey] of GAMES) {
       await js('window.logs.length = 0');
       const [x,y] = await js(`(() => {
         const r = document.querySelector('canvas').getBoundingClientRect();
-        return [r.left + r.width / 2 + 1.95 * r.height / 22, r.top + r.height * 0.35];
+        return [r.left + r.width / 2 + 4.5 * r.height / 33, r.top + r.height * 0.402];
       })()`);
       await send('Input.dispatchMouseEvent', {type:'mousePressed', x, y, button:'left', clickCount:1, buttons:1});
       await sleep(1100);
       await send('Input.dispatchMouseEvent', {type:'mouseReleased', x, y, button:'left', clickCount:1});
-      check(await until("window.logs.includes('wreck collapse')", 8000), 'wreck: charged pointer shot breaks castle');
+      check(await until("window.logs.includes('wreck player fracture')", 4500), 'wreck: player fractures tower with pointer');
+      check(await until("window.logs.includes('wreck five casters')", 8000), 'wreck: five NPCs have cast');
+      check(await until("window.logs.includes('wreck idle auto')", 12000), 'wreck: idle pilot takes over');
+      await press('7');
+      check(await until("window.logs.includes('AIR') && window.logs.includes('wreck manual')"), 'wreck: air spell returns manual control');
+      await press(' ');
     }
     if (game === 'wickwarren') {
       check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&

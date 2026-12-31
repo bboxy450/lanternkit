@@ -4,6 +4,8 @@ mod aim;
 mod beacon;
 mod bonds;
 mod city;
+#[cfg(test)]
+mod endurance;
 mod flight;
 mod grove;
 mod keep;

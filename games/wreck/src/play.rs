@@ -189,9 +189,10 @@ impl Game {
                 self.charge = 0.;
             }
             if self.auto && self.t >= self.next {
-                self.w.spell =
+                let auto_spell =
                     [OIL, FIRE, WATER, STORM, AIR, EARTH, WATER, FROST, FIRE][self.shot % 9];
-                self.w.cast(self.w.target(self.shot / 2), 0.92);
+                self.w
+                    .launch(self.w.target(self.shot / 2), 0.92, auto_spell, false);
                 self.shot += 1;
                 self.next = self.t + 1.2;
             }
@@ -314,26 +315,7 @@ impl Game {
         }
         for (id, n) in w.runners.iter().enumerate() {
             let tint = [0xff5261, 0xffac38, 0xbb7bff, 0x61c5ff, 0xb8fa55][id];
-            mage::draw(
-                n.pos,
-                n.yaw,
-                n.stride,
-                n.stride.sin() * 0.16,
-                0.,
-                |p, size, col, g, a| {
-                    box_yaw(
-                        p,
-                        size,
-                        if g > 0. || col == 0x087f87 || col == 0x40ede0 {
-                            tint
-                        } else {
-                            col
-                        },
-                        g,
-                        a,
-                    )
-                },
-            );
+            mage::rival(id, n.pos, n.yaw, n.stride, box_yaw);
             for j in 0..10 {
                 let a = j as f32 * 0.628;
                 box_yaw(
@@ -386,10 +368,18 @@ impl Game {
             box_yaw(o.pos, [0.36; 3], color(o.el), 4., self.t * 15.);
             light(o.pos, color(o.el), 20., 5., 2.);
         }
-        for &(p, r, age, _) in &w.blasts {
-            sparks::burst(p, r, age, box_yaw);
+        for &(p, r, age, _, el, _) in &w.blasts {
+            if el == AIR {
+                sparks::gust(p, r, age, box_yaw);
+            } else if el == FIRE || el == EARTH {
+                sparks::burst(p, r, age, box_yaw);
+            } else {
+                sparks::burst(p, r, age, |p, size, col, g, a| {
+                    box_yaw(p, size, if g > 0. { color(el) } else { col }, g, a)
+                });
+            }
             if age < 0.5 {
-                light(p, 0xff8224, 65. * (1. - age * 2.), r * 2., 2.);
+                light(p, color(el), 65. * (1. - age * 2.), r * 2., 2.);
             }
         }
         // Light follows the surviving window voxels, so destroying a room darkens it.
@@ -405,7 +395,7 @@ impl Game {
         }
 
         for (id, &(m, _)) in w.paint.iter().enumerate() {
-            if m != 6 || !w.fixed[id] {
+            if m != 6 || !w.fixed[id] || (w.pos[id][0] - x).hypot(w.pos[id][2] - z) > 14. {
                 continue;
             }
             let [a, b, c] = w.pos[id];
@@ -493,13 +483,22 @@ impl Game {
                 &format!("RADIUS {:.1} M", self.radius()),
                 0xffca63,
             );
-        } else if let Some(&(_, r, _, broken)) = self.w.blasts.last() {
+        } else if let Some(&(_, r, _, broken, _, name)) = self.w.blasts.last() {
             label(
                 i.w * 0.5 - 133.,
                 i.h - 70.,
                 266.,
-                &format!("{}  {r:.1} M  {broken} BONDS", self.w.reaction),
+                &format!("{}  {r:.1} M  {broken} BONDS", name),
                 0xffca63,
+            );
+        }
+        if self.charge == 0. && self.w.blasts.is_empty() && i.w > 700. {
+            label(
+                i.w * 0.5 - 169.,
+                i.h - 70.,
+                338.,
+                hint(self.w.spell),
+                0xffdfa1,
             );
         }
         let width = (i.w / 7.).min(89.);

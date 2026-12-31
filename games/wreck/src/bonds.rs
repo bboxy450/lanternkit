@@ -242,6 +242,40 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn same_column_cuts_hold_four_stories_but_drop_ten_once() {
+        for (tower, stories) in [(16, 4), (0, 10)] {
+            assert_eq!(crate::city::BLOCKS[tower].2, stories);
+            let mut cells = vec![];
+            crate::city::tower(tower, |p, m, _| cells.push((p, m)));
+            let mut g = Graph::new(&cells);
+
+            // Cut only the eight inner column bearings. Twelve corner bearings
+            // still connect the upper floors to the grounded base.
+            let mut falling = vec![];
+            for x in [-7., 7.] {
+                for z in [-2., 2.] {
+                    for hit in [[x, 2.5, z], [z, 2.5, x]] {
+                        falling.extend(g.blast(hit, 0.4, 1., 1.).into_iter().flatten());
+                    }
+                }
+            }
+            if stories == 4 {
+                assert_eq!(g.broken(), 8);
+                assert_eq!(g.failures, 0);
+                assert!(falling.is_empty());
+            } else {
+                assert_eq!(g.failures, 1);
+                falling.sort_unstable();
+                let above: Vec<_> = (0..cells.len()).filter(|&i| cells[i].0[1] >= 3).collect();
+                assert_eq!(falling.len(), above.len());
+                assert_eq!(falling, above);
+                assert!(g.blast([0., 40., 0.], 30., 10., 1.).is_empty());
+            }
+        }
+    }
+
     #[test]
     fn loss_of_one_bearing_overloads_the_other() {
         let mut cells = vec![([0, 0, 0], 0), ([10, 0, 0], 0)];

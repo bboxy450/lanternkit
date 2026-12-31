@@ -52,28 +52,60 @@ pub fn draw(cx: f32, cz: f32, range: f32, mut emit: impl FnMut([f32; 3], [f32; 3
                 && x > -52.
                 && z > -52.
             {
-                let offset = |v: f32| ((v + 23. + 4.).rem_euclid(8.) - 4.).abs();
-                let edge = offset(x).max(offset(z));
-                let road = edge > 2.55;
-                let tone = if road {
-                    [0x252e48, 0x28334a, 0x30384e]
-                } else {
-                    [0x68778b, 0x738194, 0x647486]
-                };
-                emit([x, -0.14, z], [TILE, 0.28, TILE], tone[n as usize % 3]);
-                for axis in [0, 1] {
-                    let v = if axis == 0 { x } else { z };
-                    let line = ((v + 19.) / 8.).round() * 8. - 19.;
-                    if (v - line).abs() < TILE * 0.5
-                        && n % 3 != 0
-                        && offset(if axis == 0 { z } else { x }) < 2.9
-                    {
-                        if axis == 0 {
-                            emit([line, 0.02, z], [0.09, 0.04, 0.66], 0xfabe58);
+                let [px, _, pz] = crate::city::PLAZA;
+                // Signed distance to the nearest street centre. Each street owns two tiles.
+                let street = |v: f32| v.rem_euclid(8.) - 4.;
+                let dx = street(x - px);
+                let dz = street(z - pz);
+                let road = |d: f32| (-TILE..TILE).contains(&d);
+                let curb = |d: f32| (-2. * TILE..2. * TILE).contains(&d);
+                let asphalt = [0x202940, 0x252e46, 0x28334a][n as usize % 3];
+                if road(dx) != road(dz) {
+                    let (across, along) = if road(dx) { (dx, dz) } else { (dz, dx) };
+                    // Slice the tile across the road so paint and asphalt share one plane.
+                    let mut strip = |start: f32, end: f32, color| {
+                        let shift = (start + end - TILE) / 2.;
+                        let width = end - start;
+                        if road(dx) {
+                            emit([x + shift, -0.14, z], [width, 0.28, TILE], color);
                         } else {
-                            emit([x, 0.02, line], [0.66, 0.04, 0.09], 0xfabe58);
+                            emit([x, -0.14, z + shift], [TILE, 0.28, width], color);
                         }
+                    };
+                    if curb(along) {
+                        for k in 0..4 {
+                            let step = TILE / 4.;
+                            let start = k as f32 * step;
+                            strip(
+                                start,
+                                start + step,
+                                if k % 2 == 0 { 0xf4faff } else { asphalt },
+                            );
+                        }
+                    } else if (-TILE / 2. ..TILE / 2.).contains(&across) {
+                        let mid = (TILE / 2. - across).clamp(0.125, TILE - 0.125);
+                        strip(0., mid - 0.0625, asphalt);
+                        strip(mid - 0.0625, mid + 0.0625, 0x67eeff);
+                        strip(mid + 0.0625, TILE, asphalt);
+                    } else {
+                        strip(0., TILE, asphalt);
                     }
+                } else {
+                    let radius = (x - px).abs().max((z - pz).abs());
+                    let color = if road(dx) {
+                        asphalt
+                    } else if curb(dx) || curb(dz) {
+                        0xb3c4d6
+                    } else if radius < 4. {
+                        if radius < 0.75 {
+                            0xffc458
+                        } else {
+                            [0x356486, 0x5095ae][((i + j) & 1) as usize]
+                        }
+                    } else {
+                        [0x68778b, 0x738194, 0x647486][n as usize % 3]
+                    };
+                    emit([x, -0.14, z], [TILE, 0.28, TILE], color);
                 }
                 continue;
             }
@@ -147,6 +179,32 @@ mod tests {
             let x = i as f32 / 10.;
             assert!(near(x, 0.055 * x * (x + 8.)));
         }
+    }
+
+    #[test]
+    fn streets_are_flush_and_cross_both_ways() {
+        let [x, _, z] = crate::city::PLAZA;
+        let mut stripes = [0; 2];
+        let mut lanes = [0; 2];
+        let mut plaza = std::collections::BTreeSet::new();
+        let mut area = 0.;
+        draw(x, z, 7.5, |p, s, c| {
+            assert_eq!(p[1] + s[1] / 2., 0.);
+            area += s[0] * s[2];
+            let axis = usize::from(s[0] > s[2]);
+            match c {
+                0xf4faff => stripes[axis] += 1,
+                0x67eeff => lanes[axis] += 1,
+                _ => {}
+            }
+            if (p[0] - x).abs().max((p[2] - z).abs()) < 2.5 {
+                plaza.insert(c);
+            }
+        });
+        assert!(stripes.iter().all(|&n| n >= 4));
+        assert!(lanes.iter().all(|&n| n > 0));
+        assert_eq!(plaza, [0xb3c4d6, 0xffc458, 0x356486, 0x5095ae].into());
+        assert!((area - (13. * 1.25_f32).powi(2)).abs() < 0.01);
     }
 
     #[test]

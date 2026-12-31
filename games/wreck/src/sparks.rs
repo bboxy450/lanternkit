@@ -2,17 +2,12 @@
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 use std::f32::consts::TAU;
 
-/// Sample one explosion at age in seconds. Local distances are fractions of the blast radius.
-pub fn burst(
+fn radial_voxel(
     pos: [f32; 3],
     radius: f32,
-    age: f32,
     mut emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
-) {
-    if !(0.0..1.2).contains(&age) {
-        return;
-    }
-    let mut voxel = |angle: f32, reach: f32, height: f32, size: [f32; 3], color, glow| {
+) -> impl FnMut(f32, f32, f32, [f32; 3], u32, f32) {
+    move |angle: f32, reach: f32, height: f32, size: [f32; 3], color, glow| {
         let (s, c) = angle.sin_cos();
         emit(
             [
@@ -25,7 +20,53 @@ pub fn burst(
             glow,
             angle,
         );
-    };
+    }
+}
+
+/// Sample a gust in seconds. Thin, spaced tails suggest transparency with opaque boxes.
+pub fn gust(
+    pos: [f32; 3],
+    radius: f32,
+    age: f32,
+    emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
+) {
+    if !(0.0..1.2).contains(&age) {
+        return;
+    }
+    let mut voxel = radial_voxel(pos, radius, emit);
+    let t = age / 1.2;
+    let front = 1.0 - 0.88 * (1.0 - t).powi(2);
+    for i in 0..9 {
+        let layer = (i % 3) as f32;
+        let head = TAU * i as f32 / 9.0 + t * (2.0 + layer);
+        let reach = front * (1.0 - 0.12 * layer);
+        for j in 0..16 {
+            let tail = j as f32 / 16.0;
+            let fade = (1.0 - tail) * (1.0 - t);
+            let width = 0.032 * fade;
+            voxel(
+                head - 0.6 * tail,
+                reach,
+                0.05 + front * (0.14 * layer + 0.08 * (1.0 - tail).powi(2)),
+                [0.042 * reach * (1.0 - tail * tail), width, width],
+                if j < 4 { 0xffffff } else { 0x80efff },
+                1.0 + fade,
+            );
+        }
+    }
+}
+
+/// Sample one explosion at age in seconds. Local distances are fractions of the blast radius.
+pub fn burst(
+    pos: [f32; 3],
+    radius: f32,
+    age: f32,
+    emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
+) {
+    if !(0.0..1.2).contains(&age) {
+        return;
+    }
+    let mut voxel = radial_voxel(pos, radius, emit);
 
     // The front stops at the damage boundary and burns out in place.
     if age < 0.32 {
@@ -124,6 +165,40 @@ mod tests {
                 assert!(frame.len() < 300);
                 assert_eq!(frame.is_empty(), !(0..120).contains(&tick));
             }
+        }
+    }
+
+    #[test]
+    fn gust_curls_outward_and_fades() {
+        let mut previous = None;
+        for tick in -1..=120 {
+            let mut frame = Vec::new();
+            gust(
+                [2., 3., 4.],
+                2.,
+                tick as f32 / 100.,
+                |[x, y, z], s, c, g, a| {
+                    assert!(y.is_finite() && a.is_finite() && g.is_finite());
+                    assert!(s.into_iter().all(|d| d.is_finite() && d > 0.));
+                    assert!(matches!(c, 0xffffff | 0x80efff));
+                    frame.push(((x - 2.).hypot(z - 4.), s[1], c, a));
+                },
+            );
+            assert!(frame.len() < 180);
+            if !(0..120).contains(&tick) {
+                assert!(frame.is_empty());
+                continue;
+            }
+            let (reach, width, color, angle) = frame[0];
+            assert!(
+                frame
+                    .iter()
+                    .any(|&(_, w, c, a)| w < width && c != color && a != angle)
+            );
+            if let Some((r, w, a)) = previous {
+                assert!(reach > r && width < w && angle != a);
+            }
+            previous = Some((reach, width, angle));
         }
     }
 

@@ -38,3 +38,5 @@ Licensed under the bboxy450 Software License 1.0-Draft (`LICENSE`).
 - Wild Wreck’s original fracture mechanics are inspired by [Teardown’s shape connectivity](https://www.teardowngame.com/modding/api.html) and [Blast’s bond graph](https://docs.omniverse.nvidia.com/kit/docs/blast-sdk/latest/docs/api/extensions/ext_stress.html).
   Its verification scripts and model are adapted from Lanternkit Horde.
   The repository license governs reuse. Credit for independent inspiration is a request.
+
+- Wild Wreck’s seven elemental marks and reactions are adapted from [Lanterndelve 2](https://github.com/bboxy450/lanterndelve2), translated there from [Lanterndelve](https://github.com/bboxy450/lanterndelve). Wild Wreck applies them to terrain and force waves.

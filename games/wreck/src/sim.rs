@@ -53,7 +53,7 @@ pub struct World {
     pub spell: u8,
     pub player_hits: usize,
     pub player_breaks: usize,
-    pub reaction: &'static str,
+
     pub tick: usize,
     pub recoil: V,
     pub arcs: Vec<(V, V, f32)>,
@@ -66,7 +66,7 @@ pub struct World {
     batches: Vec<usize>,
     pub chunks: Vec<Chunk>,
     pub orbs: Vec<Orb>,
-    pub blasts: Vec<(V, f32, f32, usize)>,
+    pub blasts: Vec<(V, f32, f32, usize, u8, &'static str)>,
     pub hero: V,
     pub velocity: V,
     pub yaw: f32,
@@ -148,7 +148,7 @@ impl World {
             marks: vec![],
             arcs: vec![],
             spell: FIRE,
-            reaction: "",
+
             player_hits: 0,
             player_breaks: 0,
             tick: 0,
@@ -175,22 +175,23 @@ impl World {
         occupied(&self.map, p)
     }
     pub fn target(&self, shot: usize) -> V {
-        if self.hero[2] > -10. {
-            return TARGETS[shot % TARGETS.len()];
-        }
         let mut sites = city::BLOCKS
             .iter()
             .map(|&(x, z, _)| [x as f32, 0.9, z as f32])
+            .chain(TARGETS)
             .collect::<Vec<_>>();
         sites.sort_by(|&a, &b| distance(a, self.hero).total_cmp(&distance(b, self.hero)));
         sites[shot % 6]
     }
     pub fn cast(&mut self, target: V, charge: f32) {
+        self.launch(target, charge, self.spell, true);
+    }
+    pub fn launch(&mut self, target: V, charge: f32, el: u8, player: bool) {
         let [x, _, z] = self.hero;
         self.yaw = (target[0] - x).atan2(target[2] - z);
         let mut orb = Orb::new([x, 1.35, z], target, charge);
-        orb.el = self.spell;
-        orb.player = true;
+        orb.el = el;
+        orb.player = player;
         self.orbs.push(orb);
     }
     // The same voxel grid catches falling bricks on settled debris. Invalidate
@@ -206,7 +207,7 @@ impl World {
     fn impact(&mut self, p: V, orb: Orb) {
         let previous = self.loose;
         let e = react(&mut self.marks, p, orb.el, orb.radius, orb.power);
-        self.reaction = e.name;
+
         self.waves.push(Wave {
             p,
             r: e.radius * 1.65,
@@ -215,7 +216,7 @@ impl World {
             force: e.force,
         });
         if e.fracture > 0. {
-            self.explode(p, e.radius, e.fracture, e.force);
+            self.explode(p, e.radius, e.fracture, e.force, orb.el, e.name);
         }
         if e.arc {
             for i in 0..self.runners.len() {
@@ -223,7 +224,7 @@ impl World {
                 q[1] = 0.8;
                 if distance(q, p) < 8. {
                     self.arcs.push((p, q, 0.36));
-                    self.explode(q, 1.8, 1.2, 1.2);
+                    self.explode(q, 1.8, 1.2, 1.2, STORM, "CONDUCT");
                     self.waves.push(Wave {
                         p: q,
                         r: 3.,
@@ -311,7 +312,7 @@ impl World {
         }
         self.waves.retain(|w| w.age * 24. < w.r);
     }
-    fn explode(&mut self, p: V, r: f32, power: f32, force: f32) {
+    fn explode(&mut self, p: V, r: f32, power: f32, force: f32, el: u8, name: &'static str) {
         self.wake();
         for debris in &mut self.chunks {
             debris.impulse(p, r * 1.4, force);
@@ -329,7 +330,8 @@ impl World {
         if first < self.chunks.len() {
             self.batches.push(first);
         }
-        self.blasts.push((p, r, 0., self.graph.broken() - before));
+        self.blasts
+            .push((p, r, 0., self.graph.broken() - before, el, name));
     }
     pub fn mend(&mut self) -> bool {
         let Some(&first) = self.batches.last() else {
@@ -503,7 +505,7 @@ mod tests {
         }
         let y = w.chunks[1].point(w.pos[p + 1])[1];
         assert!((y - 0.3).abs() < 0.02, "{y}");
-        w.explode([0., 0., 3.], 1., 1., 1.);
+        w.explode([0., 0., 3.], 1., 1., 1., FIRE, "FIRE");
         w.step([0.; 3]);
         assert!(w.chunks[1].point(w.pos[p + 1])[1] > y);
     }

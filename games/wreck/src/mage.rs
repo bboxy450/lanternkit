@@ -8,6 +8,31 @@ pub fn draw(
     stride: f32,
     lean: f32,
     charge: f32,
+    emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
+) {
+    draw_pose(pos, yaw, stride, lean, charge, None, emit);
+}
+
+pub fn rival(
+    id: usize,
+    pos: [f32; 3],
+    yaw: f32,
+    stride: f32,
+    emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
+) {
+    let teams = [0xff5261, 0xffac38, 0xbb7bff, 0x61c5ff, 0xb8fa55];
+    let i = id % teams.len();
+    let lean = 0.12 * stride.cos();
+    draw_pose(pos, yaw, stride, lean, 0., Some((i, teams[i])), emit);
+}
+
+fn draw_pose(
+    pos: [f32; 3],
+    yaw: f32,
+    stride: f32,
+    lean: f32,
+    charge: f32,
+    team: Option<(usize, u32)>,
     mut emit: impl FnMut([f32; 3], [f32; 3], u32, f32, f32),
 ) {
     let (s, c) = yaw.sin_cos();
@@ -35,7 +60,7 @@ pub fn draw(
     let cloak = 0x322960;
     let gold = 0xffbc42;
     let teal = 0x087f87;
-    let mint = 0x40ede0;
+    let mint = team.map_or(0x40ede0, |(_, rgb)| rgb);
 
     for side in [-1_f32, 1.] {
         let swing = side * step;
@@ -79,17 +104,64 @@ pub fn draw(
         block(25. * side, 105., 0., [7., 31., 47.], cloak, 0.);
     }
 
-    // Stepped brim and crooked crown. The tip lags behind the gait.
-    block(0., 123., 0., [106., 6., 68.], teal, 0.);
-    block(0., 123., 0., [78., 6., 86.], teal, 0.);
-    block(0., 128., 0., [94., 4., 64.], mint, 0.);
-    block(0., 134., 0., [66., 9., 57.], night, 0.);
-    block(0., 138., 0., [68., 4., 59.], gold, 0.);
-    block(-2., 146., -2., [56., 12., 49.], 0x11b8b4, 0.);
-    block(-6., 158., -5., [42., 12., 38.], teal, 0.);
-    block(-13., 169., -8., [29., 10., 27.], 0x11b8b4, 0.);
-    block(-22. - sway, 177., -10., [20., 8., 17.], mint, 0.);
-    block(-33. - sway, 181., -10., [9., 8., 9.], gold, 0.);
+    if let Some((id, color)) = team {
+        block(0., 128., 0., [66., 15., 54.], color, 1.);
+        match id {
+            0 => {
+                // Bull horns
+                for side in [-1., 1.] {
+                    block(39. * side, 136., 0., [26., 14., 18.], night, 0.);
+                    block(48. * side, 154., 0., [12., 35., 16.], color, 2.);
+                }
+            }
+            1 => {
+                // Sun disk
+                block(0., 139., 0., [124., 9., 94.], color, 1.);
+                block(0., 149., 0., [46., 14., 38.], night, 0.);
+            }
+            2 => {
+                // Three-point crown
+                for x in [-24., 0., 24.] {
+                    block(x, 150., 0., [14., 32., 24.], color, 1.);
+                }
+                block(0., 175., 0., [14., 20., 24.], color, 2.);
+            }
+            3 => {
+                // Swept crest
+                for i in 0..4 {
+                    let t = i as f32;
+                    block(
+                        0.,
+                        142. + 12. * t,
+                        10. - 12. * t,
+                        [18., 15., 28.],
+                        color,
+                        1.,
+                    );
+                }
+            }
+            _ => {
+                // Twin antennae
+                for side in [-1., 1.] {
+                    let x = 22. * side;
+                    block(x, 155., 0., [7., 42., 7.], night, 0.);
+                    block(x, 182., 0., [20., 20., 20.], color, 2.);
+                }
+            }
+        }
+    } else {
+        // Stepped brim and crooked crown. The tip lags behind the gait.
+        block(0., 123., 0., [106., 6., 68.], teal, 0.);
+        block(0., 123., 0., [78., 6., 86.], teal, 0.);
+        block(0., 128., 0., [94., 4., 64.], mint, 0.);
+        block(0., 134., 0., [66., 9., 57.], night, 0.);
+        block(0., 138., 0., [68., 4., 59.], gold, 0.);
+        block(-2., 146., -2., [56., 12., 49.], 0x11b8b4, 0.);
+        block(-6., 158., -5., [42., 12., 38.], teal, 0.);
+        block(-13., 169., -8., [29., 10., 27.], 0x11b8b4, 0.);
+        block(-22. - sway, 177., -10., [20., 8., 17.], mint, 0.);
+        block(-33. - sway, 181., -10., [9., 8., 9.], gold, 0.);
+    }
 
     // Rigid staff travels with the right fist, clear of the brim.
     let x = 66. + sway * (43. / 95.);
@@ -118,8 +190,36 @@ pub fn draw(
 
 #[cfg(test)]
 mod tests {
-    use super::draw;
+    use super::{draw, rival};
     use std::f32::consts::FRAC_PI_2;
+
+    #[test]
+    fn rivals_have_distinct_luminous_headgear_and_move() {
+        let mut hats = Vec::new();
+        for (id, team) in [0xff5261, 0xffac38, 0xbb7bff, 0x61c5ff, 0xb8fa55]
+            .into_iter()
+            .enumerate()
+        {
+            let mut poses = Vec::new();
+            for phase in [-FRAC_PI_2, FRAC_PI_2] {
+                let mut hat = Vec::new();
+                let mut lit = false;
+                rival(id, [0.; 3], 0., phase, |p, size, rgb, glow, _| {
+                    assert!(p[1] + size[1] / 2. <= 2.);
+                    if p[1] > 1.35 {
+                        hat.push((p, size));
+                        lit |= rgb == team && glow > 0.;
+                    }
+                });
+                assert!(lit);
+                poses.push(hat);
+            }
+            assert_ne!(poses[0], poses[1]);
+            let shape: Vec<_> = poses[0].iter().map(|(_, size)| *size).collect();
+            assert!(!hats.contains(&shape));
+            hats.push(shape);
+        }
+    }
 
     #[test]
     fn bounded_pose_and_ground_contact() {
