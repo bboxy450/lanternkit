@@ -2,6 +2,8 @@
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 pub struct Orb {
     pub pos: [f32; 3],
+    pub el: u8,
+    pub player: bool,
     pub radius: f32,
     pub power: f32,
     start: [f32; 3],
@@ -18,6 +20,8 @@ impl Orb {
             .sum::<f32>()
             .sqrt();
         Self {
+            el: 0,
+            player: false,
             pos: start,
             radius: 1.6 + 2.2 * charge,
             power: 1.0 + 0.6 * charge,

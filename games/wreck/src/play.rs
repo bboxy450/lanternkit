@@ -1,10 +1,10 @@
 // Wild Wreck · Lanternkit https://github.com/bboxy450/lanternkit
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
-use crate::{Cast, aim, mage, meadow, sim::*, sparks};
+use crate::{Cast, aim, mage, magic::*, meadow, sim::*, sparks};
 use bboxy450_wasm::{RawInput, guest::*};
 use std::cell::RefCell;
 
-const INFO:&[u8]=br#"{"title":"Wild Wreck","w":960,"h":600,"job":"Knock the village apart","watch":"Move with arrows. Hold and release pointer or Space for a fireball. G changes glue, P plays automatically.","dismiss":"Close the game tab"}"#;
+const INFO:&[u8]=br#"{"title":"Wild Wreck","w":960,"h":600,"job":"Dismantle the city","watch":"Move with arrows. Hold and release pointer or Space to cast. 1-7 select spells. G changes glue, P plays automatically.","dismiss":"Close the game tab"}"#;
 #[unsafe(link_section = "bboxy")]
 #[used]
 static META: [u8; INFO.len()] = *INFO.first_chunk::<{ INFO.len() }>().unwrap();
@@ -16,13 +16,14 @@ pub extern "C" fn frame(dt: f32) {
 }
 
 const YAW: f32 = 0.75;
-const PITCH: f32 = 0.64;
+const PITCH: f32 = 0.79;
 struct Game {
     w: World,
     t: f32,
     lag: f32,
     held: u8,
     auto: bool,
+    idle: f32,
     shot: usize,
     next: f32,
     cast: Cast,
@@ -37,17 +38,18 @@ struct Game {
 impl Game {
     fn new() -> Self {
         Self {
-            w: World::new(),
+            w: World::city(),
             t: 0.,
             lag: 0.,
             held: 0,
             auto: false,
+            idle: 0.,
             shot: 0,
             next: 0.,
             cast: Cast::default(),
             charge: 0.,
             aim: CASTLE,
-            cam: [0., 1., 0.],
+            cam: [-23., 3., -23.],
             turn: YAW,
             zoom: 1.,
             walking: false,
@@ -59,7 +61,7 @@ impl Game {
         let aspect = i.w / i.h;
         self.zoom =
             (self.zoom + dt * ((key(120) as u8 as f32) - (key(122) as u8 as f32))).clamp(0.52, 1.3);
-        let span = (22. / aspect).clamp(22., 32.) * self.zoom;
+        let span = (26. / aspect).clamp(33., 43.) * self.zoom;
         let tap = i.tap != 0 || i.down != 0;
         let button = |right: f32, width: f32| {
             tap && i.y < 48. && i.x > i.w - right - width && i.x <= i.w - right
@@ -67,9 +69,17 @@ impl Game {
         let reset = key(b'r' as u32) || button(0., 64.);
         let bot = key(b'p' as u32) || button(64., 58.);
         let bond = key(b'g' as u32) || button(122., 92.);
-        let pad = tap && i.x < 104. && i.y > i.h - 116.;
+        let pad = tap && i.y < i.h - 41. && i.x < 104. && i.y > i.h - 143.;
         let mend = key(109) || (tap && i.x < 108. && i.y < 46. && self.w.loose > 0);
-        let pointer = tap && !mend && !pad && !reset && !bot && !bond;
+        let spell_width = (i.w / 7.).min(89.);
+        let left = (i.w - 7. * spell_width) * 0.5;
+        let bar = tap && i.y > i.h - 41. && i.x >= left && i.x < left + 7. * spell_width;
+        let selection = if bar {
+            Some(((i.x - left) / spell_width).floor().min(6.) as u8)
+        } else {
+            (0..7u8).find(|&j| key(49 + j as u32))
+        };
+        let pointer = tap && !bar && !mend && !pad && !reset && !bot && !bond;
         let fire = key(key::SPACE) || pointer;
         let keys = reset as u8
             | ((bot as u8) << 1)
@@ -108,14 +118,43 @@ impl Game {
         let mut dz = axis(key(key::DOWN) || key(115), key(key::UP) || key(119));
         if pad {
             dx = (i.x - 52.) / 36.;
-            dz = (i.y - i.h + 64.) / 36.;
+            dz = (i.y - i.h + 91.) / 36.;
         }
         let len = dx.hypot(dz).max(1.);
         self.turn += axis(key(101), key(113)) * dt * 1.8;
         let (s, c) = self.turn.sin_cos();
-        let dir = [(dx * c + dz * s) / len, 0., (dz * c - dx * s) / len];
-        if dx != 0. || dz != 0. || fire {
+        let mut dir = [(dx * c + dz * s) / len, 0., (dz * c - dx * s) / len];
+        if let Some(el) = selection {
+            if self.w.spell != el {
+                self.w.spell = el;
+                log(ELEMENTS[el as usize].0);
+            }
+        }
+        let active = dx != 0.
+            || dz != 0.
+            || fire
+            || bond
+            || reset
+            || mend
+            || selection.is_some()
+            || [101, 113, 120, 122].iter().any(|&k| key(k));
+        if active || bot {
+            self.idle = 0.;
+        } else {
+            self.idle += dt;
+        }
+        if active && self.auto {
             self.auto = false;
+            log("wreck manual");
+        }
+        if !self.auto && self.idle >= 5. {
+            self.auto = true;
+            self.next = self.t;
+            log("wreck idle auto");
+        }
+        if self.auto {
+            let a = self.t * 0.65;
+            dir = [a.cos() * 0.7, 0., a.sin() * 0.7];
         }
         if pointer {
             self.aim = aim::pick(
@@ -130,7 +169,7 @@ impl Game {
                 |p| self.w.solid(p),
             );
         } else if fire {
-            self.aim = TARGETS[self.shot % TARGETS.len()];
+            self.aim = self.w.target(self.shot);
         }
         if fire {
             self.charge = (self.charge + dt * 1.15).min(1.);
@@ -150,13 +189,26 @@ impl Game {
                 self.charge = 0.;
             }
             if self.auto && self.t >= self.next {
-                self.w.cast(TARGETS[self.shot % TARGETS.len()], 0.85);
+                self.w.spell =
+                    [OIL, FIRE, WATER, STORM, AIR, EARTH, WATER, FROST, FIRE][self.shot % 9];
+                self.w.cast(self.w.target(self.shot / 2), 0.92);
                 self.shot += 1;
-                self.next = self.t + 1.55;
+                self.next = self.t + 1.2;
             }
             let before = self.w.loose;
             let start = self.w.hero;
+            let breaks = self.w.player_breaks;
             self.w.step(dir);
+            if self.w.player_breaks != breaks {
+                log("wreck player fracture");
+            }
+            if self.w.tick == 210
+                && self.w.runners.len() == 5
+                && self.w.runners.iter().all(|r| r.fired > 0)
+            {
+                log("wreck five casters");
+            }
+
             if before != self.w.loose {
                 log("wreck collapse");
             }
@@ -196,10 +248,37 @@ impl Game {
             let (m, col) = w.paint[id];
             box_yaw(p, [0.199; 3], col, if m == 6 { 3. } else { 0. }, a);
         };
-        for (id, &p) in w.pos.iter().enumerate() {
-            if w.fixed[id] {
-                brick(id, p, 0.);
+        let (sn, cs) = self.turn.sin_cos();
+        let mut id = 0;
+        while id < w.pos.len() {
+            let p = w.pos[id];
+            let dx = p[0] - x;
+            let dz = p[2] - z;
+            let across = dx * cs - dz * sn;
+            let depth = dx * sn + dz * cs;
+            let mut end = id + 1;
+            if w.fixed[id] && across.abs() < span * 0.5 * i.w / i.h + 0.5 && depth > -span * 0.8 {
+                while end < w.pos.len()
+                    && w.fixed[end]
+                    && w.paint[end] == w.paint[id]
+                    && w.pos[end][0] == p[0]
+                    && w.pos[end][2] == p[2]
+                    && (w.pos[end][1] - w.pos[end - 1][1] - CELL).abs() < 0.001
+                {
+                    end += 1;
+                }
+                let h = CELL * (end - id) as f32;
+                if !(depth > 1.8 && across.abs() < 1.7 && p[1] > 0.6 && p[1] + h > depth - 1.) {
+                    let (m, col) = w.paint[id];
+                    box3(
+                        [p[0], p[1] + (h - CELL) * 0.5, p[2]],
+                        [0.199, h - 0.001, 0.199],
+                        col,
+                        if m == 6 { 1.7 } else { 0. },
+                    );
+                }
             }
+            id = end;
         }
         for chunk in &w.chunks {
             for &id in &chunk.cells {
@@ -223,10 +302,89 @@ impl Game {
             },
         );
         light([x, 1.7, z], 0x80ffe7, 13., 4.5, 2.);
+        for j in 0..16 {
+            let a = j as f32 * 0.3927;
+            box_yaw(
+                [x + 0.81 * a.cos(), 0.045, z + 0.81 * a.sin()],
+                [0.06, 0.035, 0.24],
+                0x61ffd3,
+                2.,
+                -a,
+            );
+        }
+        for (id, n) in w.runners.iter().enumerate() {
+            let tint = [0xff5261, 0xffac38, 0xbb7bff, 0x61c5ff, 0xb8fa55][id];
+            mage::draw(
+                n.pos,
+                n.yaw,
+                n.stride,
+                n.stride.sin() * 0.16,
+                0.,
+                |p, size, col, g, a| {
+                    box_yaw(
+                        p,
+                        size,
+                        if g > 0. || col == 0x087f87 || col == 0x40ede0 {
+                            tint
+                        } else {
+                            col
+                        },
+                        g,
+                        a,
+                    )
+                },
+            );
+            for j in 0..10 {
+                let a = j as f32 * 0.628;
+                box_yaw(
+                    [n.pos[0] + 0.48 * a.cos(), 0.04, n.pos[2] + 0.48 * a.sin()],
+                    [0.08, 0.05, 0.24],
+                    tint,
+                    1.8,
+                    -a,
+                );
+            }
+        }
+        for wave in &w.waves {
+            for j in 0..48 {
+                let a = j as f32 * 0.1309;
+                let r = wave.age * 24.;
+                box_yaw(
+                    [wave.p[0] + a.cos() * r, 0.18, wave.p[2] + a.sin() * r],
+                    [0.085, 0.13, r * 0.10],
+                    wave.color,
+                    2.5,
+                    -a,
+                );
+            }
+        }
+        for m in &w.marks {
+            for j in 0..8 {
+                let a = self.t + j as f32 * 0.785;
+                box3(
+                    [
+                        m.pos[0] + a.cos() * 0.6,
+                        m.pos[1] + 0.1,
+                        m.pos[2] + a.sin() * 0.6,
+                    ],
+                    [0.1; 3],
+                    color(m.el),
+                    2.,
+                );
+            }
+        }
+        for &(a, b, _) in &w.arcs {
+            for k in 0..42 {
+                let q = k as f32 / 42.;
+                let mut p = std::array::from_fn(|i| a[i] * (1. - q) + b[i] * q);
+                p[1] += 0.18 * (q * 77.).sin();
+                box3(p, [0.15; 3], 0xbd8aff, 5.);
+            }
+        }
         for o in &w.orbs {
             box3(o.pos, [0.25; 3], 0xffec83, 8.);
-            box_yaw(o.pos, [0.36; 3], 0xff560c, 4., self.t * 15.);
-            light(o.pos, 0xff7120, 20., 5., 2.);
+            box_yaw(o.pos, [0.36; 3], color(o.el), 4., self.t * 15.);
+            light(o.pos, color(o.el), 20., 5., 2.);
         }
         for &(p, r, age, _) in &w.blasts {
             sparks::burst(p, r, age, box_yaw);
@@ -236,6 +394,12 @@ impl Game {
         }
         // Light follows the surviving window voxels, so destroying a room darkens it.
         let mut lit = Vec::<V>::new();
+        for &(a, b, _) in &crate::city::BLOCKS {
+            let (a, b) = (a as f32, b as f32);
+            if (a - x).hypot(b - z) < 12. && w.solid([a + 1.4, 0.5, b + 1.4]) {
+                light([a + 1.9, 1.7, b + 1.9], 0xffbb67, 18., 5., 2.);
+            }
+        }
         if w.solid([-1., 0.3, -6.]) || w.solid([1., 0.3, -6.]) {
             light([0., 1.6, -5.2], 0xffae38, 29., 5., 2.);
         }
@@ -273,7 +437,7 @@ impl Game {
             );
         }
         if self.charge > 0. {
-            let r = 1.6 + 2.2 * self.charge;
+            let r = self.radius();
             for j in 0..48 {
                 let (s, c) = (j as f32 * std::f32::consts::TAU / 48.).sin_cos();
                 box3(
@@ -285,6 +449,14 @@ impl Game {
             }
         }
         self.hud(i);
+    }
+    fn radius(&self) -> f32 {
+        (1.6 + 2.2 * self.charge)
+            * match self.w.spell {
+                AIR => 2.,
+                EARTH => 0.85,
+                _ => 1.,
+            }
     }
     fn hud(&self, i: &RawInput) {
         let label = |x, y, width, s: &str, col| {
@@ -318,26 +490,55 @@ impl Game {
                 i.w * 0.5 - 79.,
                 i.h - 70.,
                 158.,
-                &format!("RADIUS {:.1} M", 1.6 + self.charge * 2.2),
+                &format!("RADIUS {:.1} M", self.radius()),
                 0xffca63,
             );
         } else if let Some(&(_, r, _, broken)) = self.w.blasts.last() {
             label(
-                i.w * 0.5 - 96.,
+                i.w * 0.5 - 133.,
                 i.h - 70.,
-                192.,
-                &format!("{r:.1} M   {broken} BONDS"),
+                266.,
+                &format!("{}  {r:.1} M  {broken} BONDS", self.w.reaction),
                 0xffca63,
             );
         }
-        if i.w > 770. {
-            let hint = "WASD MOVE  HOLD CLICK/SPACE  G GLUE  M MEND  QE ORBIT  ZX ZOOM";
-            label(i.w * 0.5 - 297., i.h - 36., 594., hint, 0xfff2cd);
+        let width = (i.w / 7.).min(89.);
+        for (j, &(name, tint)) in ELEMENTS.iter().enumerate() {
+            let x = (i.w - width * 7.) * 0.5 + width * j as f32;
+            let on = self.w.spell == j as u8;
+            rect(
+                x,
+                i.h - 37.,
+                width - 2.,
+                32.,
+                if on { tint } else { 0x081b26 },
+                0.94,
+            );
+            let s = if width > 78. {
+                format!("{} {name}", j + 1)
+            } else {
+                name.to_string()
+            };
+            text(
+                x + 5.,
+                i.h - 27.,
+                &s,
+                (width / 49.).min(1.45),
+                if on { 0x141b28 } else { tint },
+            );
+        }
+        if i.w > 810. {
+            label(
+                i.w * 0.5 - 202.,
+                10.,
+                404.,
+                "WASD MOVE   HOLD TO CAST   QE TURN   ZX ZOOM",
+                0xfff2cd,
+            );
         } else {
             for (x, y) in [(52., 0.), (23., 0.), (81., 0.), (52., 29.), (52., -29.)] {
-                rect(x - 11., i.h - 75. + y, 22., 22., 0xd6ffeb, 0.36);
+                rect(x - 11., i.h - 102. + y, 22., 22., 0xd6ffeb, 0.36);
             }
-            label(i.w - 190., i.h - 36., 180., "HOLD TO CAST", 0xffdfa1);
         }
     }
 }

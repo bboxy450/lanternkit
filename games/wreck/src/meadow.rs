@@ -48,6 +48,35 @@ pub fn draw(cx: f32, cz: f32, range: f32, mut emit: impl FnMut([f32; 3], [f32; 3
             let (x, z) = (i as f32 * TILE, j as f32 * TILE);
             let n = seed(i, j);
             let grass = MOSS[n as usize % MOSS.len()];
+            if ((x < 5. && z < -19.) || (x < -3. && z < -11.) || (x < -27. && z < -3.))
+                && x > -52.
+                && z > -52.
+            {
+                let offset = |v: f32| ((v + 23. + 4.).rem_euclid(8.) - 4.).abs();
+                let edge = offset(x).max(offset(z));
+                let road = edge > 2.55;
+                let tone = if road {
+                    [0x252e48, 0x28334a, 0x30384e]
+                } else {
+                    [0x68778b, 0x738194, 0x647486]
+                };
+                emit([x, -0.14, z], [TILE, 0.28, TILE], tone[n as usize % 3]);
+                for axis in [0, 1] {
+                    let v = if axis == 0 { x } else { z };
+                    let line = ((v + 19.) / 8.).round() * 8. - 19.;
+                    if (v - line).abs() < TILE * 0.5
+                        && n % 3 != 0
+                        && offset(if axis == 0 { z } else { x }) < 2.9
+                    {
+                        if axis == 0 {
+                            emit([line, 0.02, z], [0.09, 0.04, 0.66], 0xfabe58);
+                        } else {
+                            emit([x, 0.02, line], [0.66, 0.04, 0.09], 0xfabe58);
+                        }
+                    }
+                }
+                continue;
+            }
             if x.abs() < 11. && z.abs() < 18. && lane(x, z) < 2.1 {
                 // Recess the earth beneath individual stones so the joints stay dark.
                 emit([x, -0.36, z], [TILE, 0.12, TILE], 0x564439);

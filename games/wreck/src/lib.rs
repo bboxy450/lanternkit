@@ -3,11 +3,13 @@
 mod aim;
 mod beacon;
 mod bonds;
+mod city;
 mod flight;
 mod grove;
 mod keep;
 mod lodge;
 mod mage;
+mod magic;
 mod meadow;
 #[cfg(not(test))]
 mod play;

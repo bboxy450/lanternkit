@@ -13,6 +13,8 @@ pub struct Graph {
     links: Vec<Vec<usize>>,
     bonds: Vec<Bond>,
     broken: usize,
+    cells: Vec<([i32; 3], u8)>,
+    pub failures: usize,
 }
 
 impl Graph {
@@ -65,6 +67,8 @@ impl Graph {
             links,
             bonds,
             broken: 0,
+            cells: cells.to_vec(),
+            failures: 0,
         }
     }
 
@@ -86,6 +90,32 @@ impl Graph {
         self.broken
     }
 
+    // A horizontal cut must carry the mass of every course above it.
+    // The capacity of parallel columns adds, lateral joints redistribute load.
+    fn overloaded(&self, group: &[usize]) -> Option<i32> {
+        let mut levels = [(0f32, 0f32); 88];
+        for &id in group {
+            let (p, m) = self.cells[id];
+            let y = p[1] as usize;
+            if y >= levels.len() {
+                return None;
+            }
+            levels[y].0 += [1., 0.56, 0.64, 0.32, 0.06, 0.48, 0.28][m as usize];
+            for &other in &self.links[id] {
+                if other == id || self.cells[other].0[1] < p[1] {
+                    levels[y].1 += [180., 116., 80., 35., 10., 135., 30.][m as usize];
+                }
+            }
+        }
+        let mut load = 0.;
+        for (y, (mass, capacity)) in levels.into_iter().enumerate().rev() {
+            load += mass;
+            if load > capacity && load > 0. {
+                return Some(y as i32);
+            }
+        }
+        None
+    }
     pub fn blast(
         &mut self,
         center: [f32; 3],
@@ -125,7 +155,8 @@ impl Graph {
         // Only components touching a cut can have lost support.
         let mut seen = vec![false; self.links.len()];
         let mut detached = Vec::new();
-        for start in cuts {
+        let mut pending = cuts;
+        while let Some(start) = pending.pop() {
             if seen[start] {
                 continue;
             }
@@ -144,6 +175,42 @@ impl Graph {
                     }
                 }
             }
+            if grounded && let Some(level) = self.overloaded(&group) {
+                // Crush the remaining bearings and split the falling floors at
+                // their construction joints. Gravity handles the descent.
+                self.failures += 1;
+                for &i in &group {
+                    seen[i] = false;
+                }
+                for &i in &group {
+                    let [x, y, z] = self.cells[i].0;
+                    if y < level {
+                        continue;
+                    }
+                    self.links[i].retain(|&j| {
+                        let [a, b, c] = self.cells[j].0;
+                        let cut = i == j
+                            || b < level
+                            || y / 6 != b / 6
+                            || x.div_euclid(6) != a.div_euclid(6)
+                            || z.div_euclid(6) != c.div_euclid(6);
+                        if cut {
+                            if b < level || i <= j {
+                                self.broken += 1;
+                            }
+                            pending.push(i);
+                            pending.push(j);
+                        }
+                        !cut
+                    });
+                }
+                for &i in &group {
+                    if self.cells[i].0[1] == level - 1 {
+                        self.links[i].retain(|&j| self.cells[j].0[1] < level);
+                    }
+                }
+                continue;
+            }
             if !grounded {
                 for &i in &group {
                     self.links[i] = Vec::new();
@@ -152,7 +219,8 @@ impl Graph {
             }
         }
         // Retire intact internal bonds without counting them as fractures.
-        self.bonds.retain(|b| !self.links[b.ends[0]].is_empty());
+        self.bonds
+            .retain(|b| self.links[b.ends[0]].contains(&b.ends[1]));
         detached
     }
 }
@@ -161,6 +229,36 @@ impl Graph {
 mod tests {
     use super::*;
 
+    #[test]
+    fn all_towers_carry_their_own_weight() {
+        for n in 0..crate::city::BLOCKS.len() {
+            let mut cells = vec![];
+            crate::city::tower(n, |p, m, _| cells.push((p, m)));
+            let g = Graph::new(&cells);
+            assert_eq!(
+                g.overloaded(&(0..cells.len()).collect::<Vec<_>>()),
+                None,
+                "tower {n}"
+            );
+        }
+    }
+    #[test]
+    fn loss_of_one_bearing_overloads_the_other() {
+        let mut cells = vec![([0, 0, 0], 0), ([10, 0, 0], 0)];
+        for y in 1..=20 {
+            for x in 0..=10 {
+                cells.push(([x, y, 0], 0));
+            }
+        }
+        let mut g = Graph::new(&cells);
+        assert!(
+            g.overloaded(&(0..cells.len()).collect::<Vec<_>>())
+                .is_none()
+        );
+        let groups = g.blast([0., 0., 0.], 0.8, 2., 1.);
+        assert!(g.failures > 0);
+        assert!(groups.iter().map(Vec::len).sum::<usize>() > 210);
+    }
     #[test]
     fn bridge_needs_only_one_anchor_and_drops_once() {
         let mut g = Graph::new(&[
