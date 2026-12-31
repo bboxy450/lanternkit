@@ -6,8 +6,8 @@ pub struct Orb {
     pub player: bool,
     pub radius: f32,
     pub power: f32,
-    start: [f32; 3],
-    target: [f32; 3],
+    pub start: [f32; 3],
+    pub target: [f32; 3],
     elapsed: f32,
     duration: f32,
 }
@@ -39,7 +39,9 @@ impl Orb {
         let u = t / self.duration;
         let mut p: [f32; 3] =
             std::array::from_fn(|i| self.start[i] + (self.target[i] - self.start[i]) * u);
-        p[1] += 4.9 * t * (self.duration - t);
+        if self.el != 1 && self.el != 6 {
+            p[1] += 4.9 * t * (self.duration - t);
+        }
         p
     }
 
@@ -48,6 +50,7 @@ impl Orb {
             self.pos[1] = 0.0_f32.max(self.pos[1]);
             return Some(self.pos);
         }
+        let dt = if self.el == 1 { self.duration } else { dt };
         let end = (self.elapsed + dt.max(0.0)).min(self.duration);
         let span = end - self.elapsed;
         // Bound arc speed by chord speed plus maximum vertical correction.

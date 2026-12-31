@@ -1,10 +1,10 @@
 // Wild Wreck · Lanternkit https://github.com/bboxy450/lanternkit
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
-use crate::{Cast, aim, mage, magic::*, meadow, sim::*, sparks};
+use crate::{Cast, aim, bay, mage, magic::*, meadow, sim::*, sparks};
 use bboxy450_wasm::{RawInput, guest::*};
 use std::cell::RefCell;
 
-const INFO:&[u8]=br#"{"title":"Wild Wreck","w":960,"h":600,"job":"Dismantle the city","watch":"Move with arrows. Hold and release pointer or Space to cast. 1-7 select spells. G changes glue, P plays automatically.","dismiss":"Close the game tab"}"#;
+const INFO:&[u8]=br#"{"title":"Wild Wreck","w":960,"h":600,"job":"Dismantle the city","watch":"Move with arrows. Hold and release pointer or Space to cast. B next district. 1-7 select spells. G changes glue, P plays automatically.","dismiss":"Close the game tab"}"#;
 #[unsafe(link_section = "bboxy")]
 #[used]
 static META: [u8; INFO.len()] = *INFO.first_chunk::<{ INFO.len() }>().unwrap();
@@ -16,7 +16,7 @@ pub extern "C" fn frame(dt: f32) {
 }
 
 const YAW: f32 = 0.75;
-const PITCH: f32 = 0.79;
+const PITCH: f32 = 0.65;
 struct Game {
     w: World,
     t: f32,
@@ -79,17 +79,33 @@ impl Game {
         } else {
             (0..7u8).find(|&j| key(49 + j as u32))
         };
-        let pointer = tap && !bar && !mend && !pad && !reset && !bot && !bond;
+        let travel = key(98) || (tap && i.x < 165. && i.y >= 48. && i.y < 82.);
+        let pointer = tap && !travel && !bar && !mend && !pad && !reset && !bot && !bond;
         let fire = key(key::SPACE) || pointer;
         let keys = reset as u8
             | ((bot as u8) << 1)
             | ((bond as u8) << 2)
             | ((fire as u8) << 3)
-            | ((mend as u8) << 4);
+            | ((mend as u8) << 4)
+            | ((travel as u8) << 5);
         let edge = keys & !self.held;
         if edge & 1 != 0 {
             *self = Self::new();
             log("wreck rebuilt");
+        }
+        if edge & 32 != 0 {
+            let [x, _, z] = self.w.hero;
+            let (name, p) = bay::STOPS[(bay::district(x, z) + 1) % bay::STOPS.len()];
+            self.w.hero = p;
+            self.w.velocity = [0.; 3];
+            self.w.recoil = [0.; 3];
+            self.cam = [p[0], 3., p[2]];
+            for (j, n) in self.w.runners.iter_mut().enumerate() {
+                let a = j as f32 * 1.257;
+                n.pos = [p[0] + a.cos() * 1.6, 0., p[2] + a.sin() * 1.6];
+                n.kick = [0.; 3];
+            }
+            log(name);
         }
         if edge & 16 != 0 {
             self.auto = false;
@@ -130,7 +146,8 @@ impl Game {
                 log(ELEMENTS[el as usize].0);
             }
         }
-        let active = dx != 0.
+        let active = travel
+            || dx != 0.
             || dz != 0.
             || fire
             || bond
@@ -199,7 +216,11 @@ impl Game {
             let before = self.w.loose;
             let start = self.w.hero;
             let breaks = self.w.player_breaks;
+            let rails = self.w.rails.len();
             self.w.step(dir);
+            if self.w.rails.len() > rails {
+                log("wreck rail");
+            }
             if self.w.player_breaks != breaks {
                 log("wreck player fracture");
             }
@@ -229,8 +250,8 @@ impl Game {
             lines: 680.,
             blur: 0.14,
             focus: 5.,
-            bloom: 0.88,
-            exposure: 1.27,
+            bloom: 0.49,
+            exposure: 1.1,
             vignette: 0.56,
             sky_rgb: 0xb2cbff as f32,
             ground_rgb: 0x514872 as f32,
@@ -250,6 +271,28 @@ impl Game {
             box_yaw(p, [0.199; 3], col, if m == 6 { 3. } else { 0. }, a);
         };
         let (sn, cs) = self.turn.sin_cos();
+        for lot in &w.bay.lots {
+            if lot.active {
+                continue;
+            }
+            let [a, _, b] = lot.center;
+            let across = (a - x) * cs - (b - z) * sn;
+            let depth = (a - x) * sn + (b - z) * cs;
+            if across.abs() > span * 0.5 * i.w / i.h + 5. || depth.abs() > span + 6. {
+                continue;
+            }
+            for &(q, size, col, m) in &w.bay.plans[lot.plan].boxes {
+                if depth > 1.8 && across.abs() < 2. && q[1] > 0.6 && q[1] > depth * 0.76 - 1. {
+                    continue;
+                }
+                box3(
+                    [a + q[0], q[1], b + q[2]],
+                    size,
+                    col,
+                    if m == 6 { 1.2 } else { 0. },
+                );
+            }
+        }
         let mut id = 0;
         while id < w.pos.len() {
             let p = w.pos[id];
@@ -258,7 +301,11 @@ impl Game {
             let across = dx * cs - dz * sn;
             let depth = dx * sn + dz * cs;
             let mut end = id + 1;
-            if w.fixed[id] && across.abs() < span * 0.5 * i.w / i.h + 0.5 && depth > -span * 0.8 {
+            if w.fixed[id]
+                && across.abs() < span * 0.5 * i.w / i.h + 0.5
+                && depth > -span
+                && depth < span + 18.
+            {
                 while end < w.pos.len()
                     && w.fixed[end]
                     && w.paint[end] == w.paint[id]
@@ -355,6 +402,13 @@ impl Game {
                 );
             }
         }
+        for &(a, b, t) in &w.rails {
+            for j in 0..220 {
+                let u = j as f32 / 220.;
+                let p = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u);
+                box3(p, [0.09 + t * 0.38; 3], 0x68eaff, 12. * t);
+            }
+        }
         for &(a, b, _) in &w.arcs {
             for k in 0..42 {
                 let q = k as f32 / 42.;
@@ -364,6 +418,25 @@ impl Game {
             }
         }
         for o in &w.orbs {
+            if o.el == AIR {
+                let a = (o.target[0] - o.start[0]).atan2(o.target[2] - o.start[2]);
+                for j in -12..=12 {
+                    let k = j as f32 / 12.;
+                    let d = k * o.radius * 0.7;
+                    box_yaw(
+                        [
+                            o.pos[0] + a.cos() * d - a.sin() * k * k,
+                            o.pos[1],
+                            o.pos[2] - a.sin() * d - a.cos() * k * k,
+                        ],
+                        [0.19, 0.15, 0.22],
+                        color(AIR),
+                        2.,
+                        a,
+                    );
+                }
+                continue;
+            }
             box3(o.pos, [0.25; 3], 0xffec83, 8.);
             box_yaw(o.pos, [0.36; 3], color(o.el), 4., self.t * 15.);
             light(o.pos, color(o.el), 20., 5., 2.);
@@ -428,6 +501,19 @@ impl Game {
         }
         if self.charge > 0. {
             let r = self.radius();
+            if w.spell == WATER {
+                let a = [x, 1.35, z];
+                let b = rail_end(a, self.aim, 1.6 + 2.2 * self.charge);
+                for j in 0..80 {
+                    let t = j as f32 / 80.;
+                    box3(
+                        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t),
+                        [0.09; 3],
+                        color(WATER),
+                        3.,
+                    );
+                }
+            }
             for j in 0..48 {
                 let (s, c) = (j as f32 * std::f32::consts::TAU / 48.).sin_cos();
                 box3(
@@ -443,6 +529,7 @@ impl Game {
     fn radius(&self) -> f32 {
         (1.6 + 2.2 * self.charge)
             * match self.w.spell {
+                WATER => 0.26,
                 AIR => 2.,
                 EARTH => 0.85,
                 _ => 1.,
@@ -474,13 +561,25 @@ impl Game {
             if self.auto { "STOP" } else { "AUTO" },
             0xffdfa1,
         );
+        let [x, _, z] = self.w.hero;
+        label(
+            8.,
+            50.,
+            154.,
+            &format!("B  {}  >", bay::STOPS[bay::district(x, z)].0),
+            0x94eddd,
+        );
         label(i.w - 64., 10., 58., "RESET", 0xffffff);
         if self.charge > 0. {
             label(
                 i.w * 0.5 - 79.,
                 i.h - 70.,
                 158.,
-                &format!("RADIUS {:.1} M", self.radius()),
+                &if self.w.spell == WATER {
+                    format!("RAIL {:.0} M", 12. + self.radius() * 5. / 0.26)
+                } else {
+                    format!("RADIUS {:.1} M", self.radius())
+                },
                 0xffca63,
             );
         } else if let Some(&(_, r, _, broken, _, name)) = self.w.blasts.last() {

@@ -46,34 +46,71 @@ pub fn tower(n: usize, mut put: impl FnMut([i32; 3], u8, u32)) {
         (0x897395, 0xe9bdb3, 0x404269, 0xff8fa3),
         (0xb2ae9e, 0xf3e5bc, 0x274767, 0xffdd87),
     ][n % 5];
-    // A two-course footing carries concrete corner and centre columns.
-    // Lay perimeter beams and a crossed floor joist at each storey.
     let height = stories * 6 + 2;
+    let landmark = n == 4;
+    let terrace = match n % 3 {
+        0 => 14,
+        1 => height - 12,
+        _ => height,
+    };
     for y in 0..=height {
         let bay = (y - 2).rem_euclid(6);
+        let r = if y > terrace && y < height { 6 } else { 7 };
         for z in -8i32..=8 {
             for x in -8i32..=8 {
                 let d = x.abs().max(z.abs());
                 let side = x.abs().min(z.abs());
+                let pane = if x.abs() == d { z } else { x };
+                let chamfer = y > 8 && y < height && n % 2 == 0;
                 let (m, c) = if y < 2 && (d >= 6 || x == 0 || z == 0) {
                     (0, 0x575971)
-                } else if d == 7 && (side >= 6 || side == 2) {
+                } else if y == height && d <= 7 {
+                    if d == 7 { (0, band) } else { (2, wall) }
+                } else if chamfer && d == r && side == r {
+                    continue;
+                } else if chamfer && d == r - 1 && side == d {
                     (0, wall)
-                } else if bay == 0 && (d == 7 || x == 0 && d < 7 || z == 0 && d < 7) {
+                } else if y == terrace && d == 6 {
                     (0, band)
-                } else if y == height && d < 7 {
-                    (2, wall)
-                } else if d == 7 && y > 7 {
-                    let on = (y / 6 * 13
-                        + ((if x.abs() == 7 { z } else { x }) + 8) / 3 * 17
-                        + n as i32 * 5
-                        + (z < 0) as i32)
-                        .rem_euclid(11)
-                        < 3;
-                    if bay == 1 || bay == 5 {
+                } else if bay == 0 && d <= r && (d == r || x == 0 || z == 0) {
+                    (
+                        0,
+                        if y <= 8 || n % 3 == 1 && !landmark {
+                            band
+                        } else {
+                            wall
+                        },
+                    )
+                } else if y < 8 {
+                    // Hang the shops above the twenty structural bearings.
+                    if d == 7 && (side >= 6 || side == 2) {
                         (0, wall)
-                    } else if on {
+                    } else if y == 7 && d == 8 && side <= 5 {
+                        (2, band)
+                    } else if d == 6 && y >= 4 {
+                        if y == 7 {
+                            (0, 0x303747)
+                        } else if side == 2 {
+                            (0, wall)
+                        } else if side >= 3 {
+                            (6, 0xffcf82)
+                        } else {
+                            (3, glass)
+                        }
+                    } else {
+                        continue;
+                    }
+                } else if d == r {
+                    let lit =
+                        ((y - bay) / 6 * 13 + (pane + 7) / 3 * 17 + n as i32 * 5 + (z < 0) as i32)
+                            .rem_euclid(11)
+                            < 2;
+                    if side == r - 1 || side == 2 && n % 3 != 0 || landmark && side == 0 {
+                        (0, if landmark { band } else { wall })
+                    } else if lit {
                         (6, light)
+                    } else if pane < -2 {
+                        (3, 0x477899)
                     } else {
                         (3, glass)
                     }
@@ -86,7 +123,7 @@ pub fn tower(n: usize, mut put: impl FnMut([i32; 3], u8, u32)) {
     }
     // Solid tile courses rise from the deck. Trace each stepped profile
     // by its distance from a peak, ridge, pair of peaks or offset terrace.
-    let peak = 5 + (n / 8) as i32;
+    let peak = if landmark { 13 } else { 6 + (n / 8) as i32 };
     for z in -6i32..=6 {
         for x in -6i32..=6 {
             let (a, b) = (x.abs(), z.abs());
@@ -100,10 +137,23 @@ pub fn tower(n: usize, mut put: impl FnMut([i32; 3], u8, u32)) {
                 6 => (x + 3).abs().max(b),
                 _ => (z - 3).abs().max(a),
             };
-            let top = peak - 2 * setback;
+            // A faceted spire above the eastern waterfront. Elsewhere
+            // two louvred air handlers flank the lift penthouse.
+            let vent = !landmark && (4..=5).contains(&a) && b <= 2;
+            let top = if landmark {
+                peak - 2 * a.max(b) - (a + b) / 2
+            } else if vent {
+                2
+            } else {
+                peak - 2 * setback
+            };
             for y in 1..=top {
                 let (m, c) = if y == peak {
                     (6, light)
+                } else if landmark && a != 0 && b != 0 {
+                    (3, glass)
+                } else if vent && y == 2 && b % 2 == 0 {
+                    (2, 0x323f51)
                 } else if y == top {
                     (2, band)
                 } else {
@@ -123,7 +173,15 @@ fn solid_roofs_support_distinct_stepped_crowns() {
         let deck = stories as i32 * 6 + 2;
         let mut roof = HashSet::new();
         let mut profile = [[0; 15]; 2];
-        tower(n, |[x, y, z], _, _| {
+        let mut count = 0;
+        let mut storefront = false;
+        let mut pane = Vec::new();
+        tower(n, |[x, y, z], m, c| {
+            if x == 1 && z == 7 && (9..14).contains(&y) {
+                pane.push((m, c));
+            }
+            count += 1;
+            storefront |= y == 5 && m == 3;
             assert!((0..88).contains(&y));
             if y >= deck {
                 assert!(x.abs().max(z.abs()) <= 7);
@@ -134,6 +192,9 @@ fn solid_roofs_support_distinct_stepped_crowns() {
                 }
             }
         });
+        assert_eq!(pane.len(), 5);
+        assert!(matches!(pane[0].0, 3 | 6) && pane.iter().all(|&cell| cell == pane[0]));
+        assert!(storefront && count <= 6500, "tower {n}, {count} voxels");
         for x in -7..=7 {
             for z in -7..=7 {
                 assert!(roof.contains(&[x, 0, z]), "open deck on tower {n}");

@@ -5,6 +5,12 @@ const HALF: f32 = 0.1;
 
 pub struct Chunk {
     pub cells: Vec<usize>,
+    tilt: f32,
+    rate: f32,
+    fall: [f32; 2],
+    height: f32,
+    hit: Option<[f32; 3]>,
+    impacts: u8,
     pivot: [f32; 3],
     center: [f32; 3],
     velocity: [f32; 3],
@@ -45,7 +51,21 @@ impl Chunk {
                 }
             }
         }
+        let height = floor + corners.iter().map(|p| p[1]).fold(0., f32::max);
+        let tall = cells.len() > 90 && height > 3. && height > 1.55 * radius;
+        // Tip toward the missing supports. A centred hit breaks the tie along X.
+        let fall = if x.hypot(z) < 0.1 {
+            [1., 0.]
+        } else {
+            [-x / horizontal, -z / horizontal]
+        };
         Self {
+            tilt: 0.,
+            rate: if tall { 0.38 + 0.16 * power } else { 0. },
+            fall,
+            height,
+            hit: None,
+            impacts: 0,
             asleep: cells.is_empty(),
             cells,
             pivot,
@@ -87,6 +107,15 @@ impl Chunk {
     }
 
     fn transform(&self, [x, y, z]: [f32; 3], (s, c): (f32, f32)) -> [f32; 3] {
+        let [dx, dz] = self.fall;
+        let (x, y, z) = if self.tilt > 0. {
+            let (sin, cos) = self.tilt.sin_cos();
+            let along = x * dx + z * dz;
+            let shift = along * (cos - 1.) + y * sin;
+            (x + dx * shift, y * cos - along * sin, z + dz * shift)
+        } else {
+            (x, y, z)
+        };
         [
             self.center[0] + c * x + s * z,
             self.center[1] + y,
@@ -101,7 +130,70 @@ impl Chunk {
             .any(|&p| solid(self.transform(p, rotation)))
     }
 
+    pub fn collision(&mut self) -> Option<([f32; 3], f32)> {
+        self.hit.take().map(|p| (p, self.rate * self.height))
+    }
+    // Integrate a uniform rod about its foot, sampling the moving facade.
+    // One impact per step lets the world fracture the struck wall before retrying.
+    fn topple(&mut self, dt: f32, solid: &impl Fn([f32; 3]) -> bool) {
+        self.spin = 0.;
+        let old = self.tilt;
+        self.rate += 14.715 / self.height * old.sin() * dt;
+        let next = (old + self.rate * dt).min(std::f32::consts::FRAC_PI_2);
+        let steps = ((next - old) * self.height / 0.095).ceil().max(1.) as usize;
+        for j in 1..=steps {
+            let prev = self.tilt;
+            let start = self.center;
+            self.tilt = old + (next - old) * j as f32 / steps as f32;
+            let (s, c) = self.tilt.sin_cos();
+            let [dx, dz] = self.fall;
+            let advance = self.floor * (s - prev.sin());
+            self.center[0] += dx * advance;
+            self.center[2] += dz * advance;
+            self.center[1] += self.floor * (c - prev.cos()) + self.radius * 0.7 * (s - prev.sin());
+            let mut base = f32::INFINITY;
+            let mut contact = None;
+            for group in self.corners.chunks_exact(8) {
+                let p = group[0].map(|v| v + 0.099);
+                let q = self.transform(p, (0., 1.));
+                base = base.min(q[1] - HALF);
+                if p[1] + self.floor > self.radius
+                    && solid(q)
+                    && contact.is_none_or(|r: [f32; 3]| q[1] < r[1])
+                {
+                    contact = Some(q);
+                }
+            }
+            self.center[1] -= base.min(0.);
+            if let Some(q) = contact {
+                self.center = start;
+                self.tilt = prev;
+                if self.impacts < 5 {
+                    self.impacts += 1;
+                    self.hit = Some(q);
+                    self.rate *= 0.85;
+                    return;
+                }
+                self.rate = 0.;
+                break;
+            }
+        }
+        if self.tilt >= std::f32::consts::FRAC_PI_2 || self.rate == 0. {
+            self.rate = 0.;
+            self.floor = self
+                .corners
+                .iter()
+                .map(|&v| self.center[1] - self.transform(v, (0., 1.))[1])
+                .fold(HALF, f32::max);
+            self.radius = self.height;
+            self.velocity = [0.; 3];
+        }
+    }
     pub fn step(&mut self, mut dt: f32, solid: impl Fn([f32; 3]) -> bool) -> bool {
+        if self.rate > 0. {
+            self.topple(dt, &solid);
+            return false;
+        }
         while dt > 0.0 && !self.asleep {
             // Bound travel at the outermost corner to half a voxel.
             let [vx, vy, vz] = self.velocity;

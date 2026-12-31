@@ -1,6 +1,7 @@
 // Wild Wreck · Lanternkit https://github.com/bboxy450/lanternkit
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 
+use crate::bay::{self, Bay};
 use crate::magic::*;
 use crate::{beacon, bonds::Graph, city, flight::Orb, grove, keep, lodge, rubble::Chunk};
 pub type V = [f32; 3];
@@ -18,18 +19,44 @@ pub const TARGETS: [V; 7] = [
     [0., 2., -8.],
 ];
 
+pub fn rail_end(a: V, target: V, radius: f32) -> V {
+    let length = distance(a, target).max(0.01);
+    let range = 12. + radius * 5.;
+    std::array::from_fn(|i| a[i] + (target[i] - a[i]) * range / length)
+}
 fn grid([x, y, z]: V) -> V {
     [x * 5., y * 5. - 0.5, z * 5.]
 }
+// One bit per height per column. Two extra flags let feet step over low rubble.
+const WIDTH: usize = 1500;
 fn index([x, y, z]: [i32; 3]) -> Option<usize> {
-    if (-265..100).contains(&x) && (-265..100).contains(&z) && (0..88).contains(&y) {
-        Some(((x + 265) * 365 + z + 265) as usize * 88 + y as usize)
+    if (-860..640).contains(&x) && (-860..640).contains(&z) && (0..88).contains(&y) {
+        Some(((x + 860) as usize * WIDTH + (z + 860) as usize) * 128 + y as usize)
     } else {
         None
     }
 }
-fn occupied(map: &[u8], p: V) -> bool {
-    index(grid(p).map(|x| x.round() as i32)).is_some_and(|i| map[i] != 0)
+fn set(map: &mut [u128], i: usize, kind: u8) {
+    let (col, y) = (i / 128, i % 128);
+    let bit = 1u128 << y;
+    if kind == 0 {
+        map[col] &= !bit;
+    } else {
+        map[col] |= bit;
+    }
+    if y < 2 {
+        if kind == 2 {
+            map[col] |= bit << 88;
+        } else {
+            map[col] &= !(bit << 88);
+        }
+    }
+}
+fn has(map: &[u128], i: usize) -> bool {
+    map[i / 128] & (1u128 << (i % 128)) != 0
+}
+fn occupied(map: &[u128], p: V) -> bool {
+    index(grid(p).map(|x| x.round() as i32)).is_some_and(|i| has(map, i))
 }
 
 pub struct Runner {
@@ -56,12 +83,14 @@ pub struct World {
 
     pub tick: usize,
     pub recoil: V,
+    pub rails: Vec<(V, V, f32)>,
     pub arcs: Vec<(V, V, f32)>,
     pub pos: Vec<V>,
     pub paint: Vec<(u8, u32)>,
     pub fixed: Vec<bool>,
     pub graph: Graph,
-    map: Vec<u8>,
+    map: Vec<u128>,
+    pub bay: Bay,
     resting: Vec<usize>,
     batches: Vec<usize>,
     pub chunks: Vec<Chunk>,
@@ -93,13 +122,13 @@ impl World {
     pub fn new() -> Self {
         let mut cells = Vec::new();
         let mut paint = Vec::new();
-        let mut map = vec![0; 365 * 365 * 88];
+        let mut map = vec![0; WIDTH * WIDTH];
         let mut add = |x: i32, z: i32, build: &dyn Fn(&mut dyn FnMut([i32; 3], u8, u32))| {
             build(&mut |[i, j, k], m, c| {
                 let p = [x + i, j, z + k];
                 let id = index(p).unwrap();
-                assert!(map[id] == 0, "overlap {p:?}");
-                map[id] = 1;
+                assert!(!has(&map, id), "overlap {p:?}");
+                set(&mut map, id, 1);
                 cells.push((p, m));
                 paint.push((m, c));
             });
@@ -130,6 +159,19 @@ impl World {
         for (n, &(x, z, _)) in city::BLOCKS.iter().enumerate() {
             add(x * 5, z * 5, &|f| city::tower(n, f));
         }
+        let bay = Bay::new();
+        for lot in &bay.lots {
+            for &([x, y, z], _, _) in &bay.plans[lot.plan].bricks {
+                let id = index([
+                    x + lot.center[0] as i32 * 5,
+                    y,
+                    z + lot.center[2] as i32 * 5,
+                ])
+                .unwrap();
+                debug_assert!(!has(&map, id));
+                set(&mut map, id, 1);
+            }
+        }
         // Vertical runs of like voxels can share a draw call until they split.
         let mut order: Vec<usize> = (0..cells.len()).collect();
         order.sort_unstable_by_key(|&i| {
@@ -146,6 +188,7 @@ impl World {
             runners: vec![],
             waves: vec![],
             marks: vec![],
+            rails: vec![],
             arcs: vec![],
             spell: FIRE,
 
@@ -157,6 +200,7 @@ impl World {
             paint,
             fixed: vec![true; cells.len()],
             graph: Graph::new(&cells),
+            bay,
             map,
             resting: vec![],
             batches: vec![],
@@ -175,6 +219,12 @@ impl World {
         occupied(&self.map, p)
     }
     pub fn target(&self, shot: usize) -> V {
+        if distance(self.hero, city::PLAZA) > 34.
+            && let Some(t) = self.bay.nearest(self.hero)
+            && distance(t, self.hero) < 12.
+        {
+            return t;
+        }
         let mut sites = city::BLOCKS
             .iter()
             .map(|&(x, z, _)| [x as f32, 0.9, z as f32])
@@ -198,7 +248,7 @@ impl World {
     // the sparse list whenever a blast or repair changes their supports.
     fn wake(&mut self) {
         for i in self.resting.drain(..) {
-            self.map[i] = 0;
+            set(&mut self.map, i, 0);
         }
         for c in &mut self.chunks {
             c.asleep = false;
@@ -215,7 +265,20 @@ impl World {
             color: color(orb.el),
             force: e.force,
         });
-        if e.fracture > 0. {
+        if e.name == "WATER" {
+            let a = orb.start;
+            let end = rail_end(a, orb.target, orb.radius);
+            self.rails.push((a, end, 0.38));
+            self.cut(
+                a,
+                end,
+                orb.radius * 0.26,
+                orb.power * 3.,
+                e.force,
+                WATER,
+                "WATER RAIL",
+            );
+        } else if e.fracture > 0. {
             self.explode(p, e.radius, e.fracture, e.force, orb.el, e.name);
         }
         if e.arc {
@@ -248,6 +311,10 @@ impl World {
             m.life -= DT;
             m.life > 0.
         });
+        self.rails.retain_mut(|b| {
+            b.2 -= DT;
+            b.2 > 0.
+        });
         self.arcs.retain_mut(|a| {
             a.2 -= DT;
             a.2 > 0.
@@ -270,7 +337,8 @@ impl World {
             for axis in [0, 2] {
                 let mut q = npc.pos;
                 q[axis] = (q[axis] + DT * ((goal[axis] - q[axis]) * 3.9 / norm + npc.kick[axis]))
-                    .clamp(-51., 14.);
+                    .clamp(bay::LOW, bay::HIGH);
+                q[0] = q[0].min(bay::shore(q[2]) - 0.6);
                 npc.kick[axis] *= 0.93;
                 if ![0.3, 0.9, 1.3]
                     .iter()
@@ -312,17 +380,54 @@ impl World {
         }
         self.waves.retain(|w| w.age * 24. < w.r);
     }
+    fn activate(&mut self, p: V, r: f32) {
+        for lot in &mut self.bay.lots {
+            if lot.active || (lot.center[0] - p[0]).hypot(lot.center[2] - p[2]) > r + 4. {
+                continue;
+            }
+            lot.active = true;
+            let bricks = &self.bay.plans[lot.plan].bricks;
+            let mut cells = Vec::with_capacity(bricks.len());
+            for &([x, y, z], m, col) in bricks {
+                let a = x + lot.center[0] as i32 * 5;
+                let b = z + lot.center[2] as i32 * 5;
+                cells.push(([a, y, b], m));
+                self.pos
+                    .push([a as f32 * CELL, (y as f32 + 0.5) * CELL, b as f32 * CELL]);
+                self.paint.push((m, col));
+                self.fixed.push(true);
+            }
+            self.graph.append(&cells);
+        }
+    }
     fn explode(&mut self, p: V, r: f32, power: f32, force: f32, el: u8, name: &'static str) {
+        self.cut(p, p, r, power, force, el, name)
+    }
+    fn cut(&mut self, p: V, end: V, r: f32, power: f32, force: f32, el: u8, name: &'static str) {
+        let steps = (distance(p, end) / 2.).ceil() as usize;
+        for k in 0..=steps {
+            self.activate(
+                std::array::from_fn(|i| p[i] + (end[i] - p[i]) * k as f32 / steps.max(1) as f32),
+                r,
+            );
+        }
         self.wake();
         for debris in &mut self.chunks {
             debris.impulse(p, r * 1.4, force);
         }
         let first = self.chunks.len();
         let before = self.graph.broken();
-        for group in self.graph.blast(grid(p), r / CELL, power, self.glue) {
+        for group in self
+            .graph
+            .slice(grid(p), grid(end), r / CELL, power, self.glue)
+        {
             for &id in &group {
                 self.fixed[id] = false;
-                self.map[index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap()] = 0;
+                set(
+                    &mut self.map,
+                    index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap(),
+                    0,
+                );
             }
             self.loose += group.len();
             self.chunks.push(Chunk::new(group, &self.pos, p, force));
@@ -356,7 +461,11 @@ impl World {
                 self.fixed[id] = true;
                 returned[id] = true;
                 self.loose -= 1;
-                self.map[index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap()] = 1;
+                set(
+                    &mut self.map,
+                    index(grid(self.pos[id]).map(|x| x.round() as i32)).unwrap(),
+                    1,
+                );
             }
         }
         let cells: Vec<_> = self
@@ -376,13 +485,16 @@ impl World {
             self.velocity[a] += (dir[a] * 5. - self.velocity[a]) * 0.22;
             self.recoil[a] *= 0.93;
             let mut next = self.hero;
-            next[a] = (next[a] + (self.velocity[a] + self.recoil[a]) * DT).clamp(-51., 14.);
+            next[a] =
+                (next[a] + (self.velocity[a] + self.recoil[a]) * DT).clamp(bay::LOW, bay::HIGH);
+            next[0] = next[0].min(bay::shore(next[2]) - 0.6);
             let [x, _, z] = next;
             if ![-0.22, 0.22].iter().any(|dx| {
                 [-0.22, 0.22].iter().any(|dz| {
                     [0.15, 0.55, 0.95, 1.35].iter().any(|&y| {
-                        index(grid([x + dx, y, z + dz]).map(|v| v.round() as i32))
-                            .is_some_and(|i| self.map[i] == 1 || self.map[i] == 2 && y > 0.4)
+                        index(grid([x + dx, y, z + dz]).map(|v| v.round() as i32)).is_some_and(
+                            |i| has(&self.map, i) && (y > 0.4 || !has(&self.map, i + 88)),
+                        )
                     })
                 })
             }) {
@@ -406,23 +518,66 @@ impl World {
                 self.impact(p, orb);
             }
         }
+        let mut impacts = vec![];
         for c in &mut self.chunks {
             if !c.asleep && c.step(DT, |p| occupied(&self.map, p)) {
                 for &id in &c.cells {
                     if let Some(i) = index(grid(c.point(self.pos[id])).map(|v| v.round() as i32)) {
-                        if self.map[i] == 0 {
-                            self.map[i] = 2;
+                        if !has(&self.map, i) {
+                            set(&mut self.map, i, 2);
                             self.resting.push(i);
                         }
                     }
                 }
             }
+            if let Some((q, speed)) = c.collision() {
+                impacts.push((q, c.cells.len(), speed));
+            }
+        }
+        for (q, mass, speed) in impacts {
+            // Crush volume grows with impact energy. The radius is bounded for play.
+            let r = (mass as f32 * speed * speed).cbrt() * 0.052;
+            self.explode(q, r.clamp(1., 4.8), 3.4, 1.3, EARTH, "IMPACT");
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bay_has_scale_and_local_physics() {
+        let mut w = World::new();
+        for (id, &(_, p)) in bay::STOPS.iter().enumerate() {
+            assert!(p[0] < bay::shore(p[2]) - 1. && !w.solid([p[0], 0.5, p[2]]));
+            assert_eq!(bay::district(p[0], p[2]), id);
+        }
+        for plan in &w.bay.plans {
+            assert_eq!(
+                plan.boxes
+                    .iter()
+                    .map(|b| (b.1[0] / CELL).round() as usize)
+                    .sum::<usize>(),
+                plan.bricks.len()
+            );
+        }
+        let count = w
+            .bay
+            .lots
+            .iter()
+            .map(|l| w.bay.plans[l.plan].bricks.len())
+            .sum::<usize>();
+        println!(
+            "{} lots {} total voxels",
+            w.bay.lots.len(),
+            count + w.pos.len()
+        );
+        assert!(w.bay.lots.len() > 1000 && count > 900000);
+        let p = w.bay.nearest([-131., 0., 5.]).unwrap();
+        w.explode(p, 3.8, 1.6, 1., FIRE, "FIRE");
+        assert!(w.loose > 0 && w.bay.lots.iter().filter(|l| l.active).count() < 8);
+        assert!(w.mend());
+        assert!(w.pos.iter().all(|&p| w.solid(p)));
+    }
     #[test]
     fn five_wizards_keep_running() {
         let mut w = World::city();
@@ -528,6 +683,72 @@ mod tests {
         assert_eq!(w.loose, 0);
         assert!(w.pos.iter().all(|&p| w.solid(p)));
         assert!(w.resting.is_empty());
+    }
+    #[test]
+    fn domino() {
+        let mut w = World::new();
+        let roof = |x: f32| {
+            w.pos
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| (p[0] - x).abs() < 1.6 && (p[2] + 39.).abs() < 1.6)
+                .max_by_key(|(_, p)| (p[1] * 100.) as i32)
+                .unwrap()
+                .0
+        };
+        let first = roof(-39.);
+        let second = roof(-31.);
+        w.explode([-37.65, 0.6, -39.], 3.8, 1.6, 1.6, FIRE, "FIRE");
+        assert!(!w.fixed[first] && w.fixed[second]);
+        let mut shift = 0f32;
+        let mut hits = 0;
+        for _ in 0..210 {
+            w.step([0.; 3]);
+            let chunk = w.chunks.iter().find(|c| c.cells.contains(&first)).unwrap();
+            shift = shift.max(chunk.point(w.pos[first])[0] - w.pos[first][0]);
+            hits += w
+                .blasts
+                .iter()
+                .filter(|b| b.5 == "IMPACT" && b.2 == 0.)
+                .count();
+        }
+        println!(
+            "roof moved {shift} m, {hits} impacts, {} failures",
+            w.graph.failures
+        );
+        let mut total = 0;
+        let mut lost = 0;
+        for (i, p) in w.pos.iter().enumerate() {
+            if (p[0] + 31.).abs() < 2. && (p[2] + 39.).abs() < 2. {
+                total += 1;
+                if !w.fixed[i] {
+                    lost += 1
+                }
+            }
+        }
+        println!("neighbor lost {lost}/{total}");
+        assert!(lost * 2 > total);
+        assert!(shift > 4. && hits > 0 && !w.fixed[second]);
+    }
+    #[test]
+    fn rail_crosses_two_towers() {
+        let mut w = World::new();
+        w.hero = [-44., 0., -39.];
+        w.launch([-39., 1.35, -39.], 1., WATER, true);
+        w.step([0.; 3]);
+        assert_eq!(w.rails.len(), 1);
+        for x in [-39., -31.] {
+            assert!(w.pos.iter().enumerate().any(|(i, p)| !w.fixed[i]
+                && (p[0] - x).abs() < 2.
+                && (p[2] + 39.).abs() < 1.
+                && p[1] < 2.));
+        }
+        assert!(
+            !w.pos
+                .iter()
+                .enumerate()
+                .any(|(i, p)| !w.fixed[i] && (p[2] + 31.).abs() < 2.)
+        );
     }
     #[test]
     fn real_facade() {

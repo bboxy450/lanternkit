@@ -1,23 +1,27 @@
 // Wild Wreck · Lanternkit https://github.com/bboxy450/lanternkit
 // Keep origin and credit reuse https://github.com/bboxy450/lanternkit/blob/main/ATTRIBUTION.md
 mod aim;
+mod bay;
 mod beacon;
 mod bonds;
 mod city;
 #[cfg(test)]
 mod endurance;
 mod flight;
+mod garden;
 mod grove;
 mod keep;
 mod lodge;
 mod mage;
 mod magic;
 mod meadow;
+mod painted;
 #[cfg(not(test))]
 mod play;
 mod rubble;
 mod sim;
 mod sparks;
+mod wharf;
 
 #[derive(Default)]
 struct Cast(bool);

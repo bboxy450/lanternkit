@@ -97,6 +97,25 @@ macro_rules! pilot {
 pilot!(IdlePilot, false);
 pilot!(StolenControls, true);
 
+// An impact can promote a lot once. Repair keeps the individual brick owners.
+macro_rules! lot {
+    ($module:ident,$bad:expr) => {
+        bbt_yarn::protocol! {
+        pub mod $module {
+        state { plan: bool = true; active: bool = false; }
+        events { Hit; Mend; Reset; }
+        on Hit { case activate when true => {set plan = $bad; set active = true;} }
+        on Mend { case repair when true => {set plan = plan;set active = active;} }
+        on Reset { case rebuild when true => {set plan = true;set active = false;} }
+        #[invariant(id="WRECK-005")]
+        fn single_lot_owner(){ (plan || active) && !(plan && active) }
+        }
+        }
+    };
+}
+lot!(Lot, false);
+lot!(DuplicateLot, true);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
         .nth(1)
@@ -105,6 +124,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut manifest = String::new();
     for (model, expected) in [
         (Wreck::model(), "pass"),
+        (Lot::model(), "pass"),
+        (DuplicateLot::model(), "safety"),
         (Brick::model(), "pass"),
         (IdlePilot::model(), "pass"),
         (StolenControls::model(), "safety"),

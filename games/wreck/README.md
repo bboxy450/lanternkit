@@ -10,6 +10,7 @@ wizards circle you and fire at one another, so their shots can trigger your mark
 
 | Action | Keys or touch |
 | --- | --- |
+| Next district | B or tap the district name. Damage persists during travel. |
 | Move | WASD, arrows or the lower-left pad |
 | Orbit and zoom | Q/E to turn, Z to zoom in, X to zoom out |
 | Pick a spell | Press 1–7 or tap the bottom bar |
@@ -21,6 +22,12 @@ wizards circle you and fire at one another, so their shots can trigger your mark
 
 After **5 seconds** without input, autoplay takes over again. Move, aim a
 shot or select a spell to take control. The five NPCs keep playing either way.
+
+## Bay districts
+
+Ride from Downtown to Painted Row, Sunset, The Piers and Old Town. The street grid connects them on foot. The shoreline and buildings are generated from original plans inspired by San Francisco.
+
+**1 Fire** bursts on contact. Aim low on the side facing the next tower to start a chain reaction. **2 Water** cuts through successive walls along the dotted sightline, reaching 20–31 m. **7 Air** sends a broad pressure wave through the street. Charge to widen the effect.
 
 ## Spell combinations
 
@@ -41,7 +48,9 @@ Use **6 Earth** for a tight strike on a support or **7 Air** for a wide shove.
 ## Physics and performance
 
 Towers fall when the remaining bonds can’t carry the load above a cut.
-Bricks are 20 cm voxels. Falling chunks collide with the fixed city and
+Upper floors also tip when their weight moves beyond the surviving support bounds. Tall sections turn toward the cut under gravity. Their mass and impact speed set the crush radius. The simulation approximates each fall with one hinge and up to five impact events per section.
+
+Bricks are 20 cm voxels. Outer lots share a plan until hit, then keep individual bonds. Falling chunks collide with the fixed city and
 settled rubble. Two chunks in flight can pass through each other.
 
 The simulation runs at most five 1/60-second steps per frame, so heavy

@@ -72,6 +72,21 @@ impl Graph {
         }
     }
 
+    // Lots are separated by streets. Their graph indices stay stable on activation.
+    pub fn append(&mut self, cells: &[([i32; 3], u8)]) {
+        let mut more = Self::new(cells);
+        let base = self.cells.len();
+        for link in more.links.iter_mut().flatten() {
+            *link += base;
+        }
+        for b in &mut more.bonds {
+            b.ends = b.ends.map(|i| i + base);
+        }
+        self.links.append(&mut more.links);
+        self.cells.append(&mut more.cells);
+        self.bonds.append(&mut more.bonds);
+    }
+
     // Rejoin only the recovered faces. Existing bonds retain their fatigue.
     pub fn rejoin(&mut self, plan: Self, returned: &[bool], fixed: &[bool]) {
         for bond in plan.bonds {
@@ -93,6 +108,13 @@ impl Graph {
     // A horizontal cut must carry the mass of every course above it.
     // The capacity of parallel columns adds, lateral joints redistribute load.
     fn overloaded(&self, group: &[usize]) -> Option<i32> {
+        let mut bounds = [[
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ]; 88];
+        let mut moments = [[0.; 2]; 88];
         let mut levels = [(0f32, 0f32); 88];
         for &id in group {
             let (p, m) = self.cells[id];
@@ -100,22 +122,40 @@ impl Graph {
             if y >= levels.len() {
                 return None;
             }
-            levels[y].0 += [1., 0.56, 0.64, 0.32, 0.06, 0.48, 0.28][m as usize];
+            let weight = [1., 0.56, 0.64, 0.32, 0.06, 0.48, 0.28][m as usize];
+            levels[y].0 += weight;
+            moments[y][0] += weight * p[0] as f32;
+            moments[y][1] += weight * p[2] as f32;
             for &other in &self.links[id] {
                 if other == id || self.cells[other].0[1] < p[1] {
+                    let b = &mut bounds[y];
+                    for k in [0, 2] {
+                        b[k] = b[k].min(p[k] as f32 - 0.5);
+                        b[k + 1] = b[k + 1].max(p[k] as f32 + 0.5);
+                    }
                     levels[y].1 += [180., 116., 80., 35., 10., 135., 30.][m as usize];
                 }
             }
         }
+        let mut moment = [0.; 2];
         let mut load = 0.;
         for (y, (mass, capacity)) in levels.into_iter().enumerate().rev() {
             load += mass;
-            if load > capacity && load > 0. {
+            for k in 0..2 {
+                moment[k] += moments[y][k];
+            }
+            // The centre of gravity must project inside the surviving bearings.
+            let off_axis = load > 300.
+                && (0..2).any(|k| {
+                    moment[k] < bounds[y][2 * k] * load || moment[k] > bounds[y][2 * k + 1] * load
+                });
+            if (load > capacity || off_axis) && load > 0. {
                 return Some(y as i32);
             }
         }
         None
     }
+    #[cfg(test)]
     pub fn blast(
         &mut self,
         center: [f32; 3],
@@ -123,11 +163,33 @@ impl Graph {
         power: f32,
         glue: f32,
     ) -> Vec<Vec<usize>> {
+        self.slice(center, center, radius, power, glue)
+    }
+    pub fn slice(
+        &mut self,
+        center: [f32; 3],
+        end: [f32; 3],
+        radius: f32,
+        power: f32,
+        glue: f32,
+    ) -> Vec<Vec<usize>> {
+        let v: [f32; 3] = std::array::from_fn(|i| end[i] - center[i]);
+        let length2 = v.iter().map(|n| n * n).sum::<f32>();
         if radius <= 0.0 || power <= 0.0 {
             return vec![];
         }
         let mut cuts = Vec::new();
         self.bonds.retain_mut(|bond| {
+            let t = if length2 > 0. {
+                ((0..3)
+                    .map(|i| (bond.midpoint[i] - center[i]) * v[i])
+                    .sum::<f32>()
+                    / length2)
+                    .clamp(0., 1.)
+            } else {
+                0.
+            };
+            let center: [f32; 3] = std::array::from_fn(|i| center[i] + v[i] * t);
             let d2: f32 = bond
                 .midpoint
                 .iter()
@@ -176,24 +238,19 @@ impl Graph {
                 }
             }
             if grounded && let Some(level) = self.overloaded(&group) {
-                // Crush the remaining bearings and split the falling floors at
-                // their construction joints. Gravity handles the descent.
+                // Preserve the upper storeys as one body until impact.
                 self.failures += 1;
                 for &i in &group {
                     seen[i] = false;
                 }
                 for &i in &group {
-                    let [x, y, z] = self.cells[i].0;
+                    let [_, y, _] = self.cells[i].0;
                     if y < level {
                         continue;
                     }
                     self.links[i].retain(|&j| {
-                        let [a, b, c] = self.cells[j].0;
-                        let cut = i == j
-                            || b < level
-                            || y / 6 != b / 6
-                            || x.div_euclid(6) != a.div_euclid(6)
-                            || z.div_euclid(6) != c.div_euclid(6);
+                        let b = self.cells[j].0[1];
+                        let cut = i == j || b < level;
                         if cut {
                             if b < level || i <= j {
                                 self.broken += 1;

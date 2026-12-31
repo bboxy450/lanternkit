@@ -100,6 +100,20 @@ for (const [game, key, started, bot, botKey] of GAMES) {
       await press('7');
       check(await until("window.logs.includes('AIR') && window.logs.includes('wreck manual')"), 'wreck: air spell returns manual control');
       await press(' ');
+      for (const district of ['PAINTED ROW','SUNSET','THE PIERS','OLD TOWN','DOWNTOWN']) {
+        // Let the cartridge sample key release before the next press.
+        const frame = await js('window.drawn.n');
+        check(await until('window.drawn.n > '+(frame+1)), 'wreck: ready for '+district);
+        await send('Input.dispatchKeyEvent', {type:'keyDown',key:'b',text:'b'});
+        const down = await js('window.drawn.n');
+        check(await until('window.drawn.n > '+down), 'wreck: sampled travel key');
+        await send('Input.dispatchKeyEvent', {type:'keyUp',key:'b'});
+        check(await until('window.logs.includes('+JSON.stringify(district)+')'), 'wreck: travel to '+district);
+      }
+      await press('2');
+      await js('window.logs.length = 0');
+      await press(' ');
+      check(await until("window.logs.includes('wreck rail')"), 'wreck: fire water rail');
     }
     if (game === 'wickwarren') {
       check(await until(`window.logs.some(l => l.startsWith('Blueprint: Nest')) &&
